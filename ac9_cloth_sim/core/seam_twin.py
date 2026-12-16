@@ -15,12 +15,12 @@ A side is mirrored point by point: its two ends carried by the mirror map and pu
 outline (or internal line), its direction round the outline reversed (a mirror turns the outline round).
 """
 import itertools
-import re
 from ._i18n import rpt, length as len_text
 
 import numpy as np
 
 from . import draft as D
+from . import guide_kind as GK
 from . import spec as S
 
 TOL_MM = 1.0           # a mirrored end this far off the target outline: the target is not symmetric there
@@ -148,11 +148,10 @@ def _swap_lr(s, plane='x'):
     return sw.get(s, s)
 
 
-def _mirror_guide(g, plane='x'):
+def _mirror_guide(g, plane='x', guides=None):
     if not g or plane == 'y':              # a front / back mirror keeps an arm on its side
         return g
-    m = re.match(r'^(.*)_(L|R)$', g)
-    return f"{m.group(1)}_{'R' if m.group(2) == 'L' else 'L'}" if m else g
+    return GK.partner_name(g, guides)
 
 
 def _new_id(spec, base):
@@ -178,7 +177,7 @@ def _mirror_seam(spec, sm, name, tw, outlines, made=None, skip=(), plane=None):
     if sm.get('path'):
         nm['path'] = dict(sm['path'], side=_swap_lr(sm['path'].get('side', 'auto'), pl_))
         if sm['path'].get('guide'):
-            nm['path']['guide'] = _mirror_guide(sm['path']['guide'], pl_)
+            nm['path']['guide'] = _mirror_guide(sm['path']['guide'], pl_, spec.get('guides'))
     return nm, None
 
 
@@ -346,7 +345,7 @@ def mirror_seams(spec, name):
                 pl_ = S.pair_plane(spec, name)
                 nm['path'] = dict(sm['path'], side=_swap_lr(sm['path'].get('side', 'auto'), pl_))
                 if sm['path'].get('guide'):
-                    nm['path']['guide'] = _mirror_guide(sm['path']['guide'], pl_)
+                    nm['path']['guide'] = _mirror_guide(sm['path']['guide'], pl_, spec.get('guides'))
             spec['seams'].append(nm)
             made.append(nm['id'])
             idmap[sm['id']] = nm['id']

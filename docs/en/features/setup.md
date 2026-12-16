@@ -17,13 +17,26 @@ What you do in this panel: bring a pattern into Blender, split garments apart an
 
 ## Import a BOM from CLO {#clo-bom}
 
-Use a matching BOM and FBX exported from the same CLO garment. **The specific CLO export steps are still being verified.** The AC9 steps below start after the files have been prepared.
+Use a matching BOM and FBX exported from the same CLO garment.
+
+### Export from CLO
+
+In CLO, choose **File → Export → BOM(XML)** and specify a location and name. There is no export settings dialog. Import the XML inside the folder that is created.
+
+Export the FBX with **Single Object**, **Unweld**, and **Thin**. The UV data needed for import is included even with **Unified UV Coordinates (PNG)** switched off.
+
+These export steps and settings were checked in CLO 2026.1.224.
 
 ### Prepare the matching files
 
 Keep BOM.xml and the garment FBX together. AC9 automatically reads exactly one FBX beside the BOM. With no FBX or more than one, use Add FBX after import. Do not substitute an FBX from a different garment.
 
 Import BOM and Update Seams are different operations: the latter preserves the simulated shape. Check retained and removed information before choosing.
+
+**Issues under investigation**
+
+If you import the BOM alone and add the FBX afterwards, seams that were automatically switched off may stay off. For a BOM containing several garments, the import order may also change the garment groups or the number of seams.
+
 
 ### Import BOM
 
@@ -49,7 +62,7 @@ Use this when you want to re-read the seams while keeping the dressed shape (aft
 - Kept: the dressed shape, placement, piece On/Off and Freeze, fabrics, roles, folds, and manually made seams, garment classification, and names.
 - It updates only when the shapes and references of all pieces match. A parallel shift of the BOM's 2D layout is tolerated, and the current pattern arrangement is kept.
 - If the IDs of pieces, shapes, edges, or internal lines changed, or if a seam that you set by hand or that has references would disappear, nothing is changed and the reason is shown.
-- To settle the updated seams, run Simulate next.
+- Press **Simulate** to recalculate the garment shape with the updated seams.
 - With a fresh import, other versions of settings that shared the old 3D are also retired under the name "previous". Even if you choose an old version, the old placement and results do not come back.
 
 ### Add FBX
@@ -106,16 +119,16 @@ When seams land on another garment or another piece, first read the FBX exported
 - Prerequisites:
   - Make the garment mesh from a single sheet of faces with no thickness, and leave the cuffs and hem open. For modifiers, the visible shape is used as it is.
   - Put **UV seams** where you want to split the pattern (sides, shoulders, and so on) and unwrap. One UV island becomes one pattern piece, and an edge where two islands touch becomes a seam.
-  - Choose the body in **Body** of the **Placement** panel beforehand (the button cannot be pressed if no body is chosen).
+  - Choose the body in the **Body** panel beforehand (the button cannot be pressed if no body is chosen).
   - Put the garment mesh in the **Mesh** field (an object separate from the body): click it in a 3D view with the eyedropper at the right of the field, or pick it by name. With the field empty, the active object is used.
 - Steps: Put the garment mesh in the **Mesh** field and press **From Mesh**.
 - Expected result: Flat patterns are laid out on the floor and a dressed garment `AC9_Garment_<name>` is created, starting dressed on the body in the shape you modeled. The original mesh is hidden. The screen shows "○ pieces, ○ seams" and the number of points that are inside the body. The places that are inside are painted red.
-- Then press **Simulate** and the cloth drapes and settles.
-- Limitations: This is the "as built" state; the cloth has not settled. If the UVs have not been unwrapped, it stops with an error saying there are no UVs.
+- The garment still has its modeled shape. Press **Simulate** to calculate how the cloth moves.
+- If you have not unwrapped the UVs, the operation stops with a missing UV error.
 
 ## Add Avatar
 
-Find it in the **Body** panel right under **Setup**. See [adding and measuring an avatar](measure.md#add-avatar).
+Find it in the **Body** panel right under **Setup**. See [Prepare your own avatar](body-and-guides.md#prepare-avatar).
 
 ## New Garment
 
@@ -123,7 +136,7 @@ Starts a new garment with no pieces at all. Then draw with **Draw Piece**.
 
 ## The Garment field and the pieces to use
 
-- **Garment**: The field for choosing the garment (pattern data) you are working with. When you switch it, the panel display changes to that garment's pattern, seam list, placement, and so on. For layered garments, you switch one garment at a time here.
+- **Garment**: The field for choosing the garment (pattern data) you are working with. When you switch it, the panel display changes to that garment's pattern, seam list, placement, and so on.
 - `<garment name>: 13 / 20 pieces on` is the number of pieces that are used (on) and the total number.
 - Only pieces that are on are sewn in the simulation. Pieces that are off are shown gray and translucent.
 - If the pattern data (text JSON) is broken, the panel shows "The spec text is not valid JSON" and where the problem is. When it is fixed, press **Reload Spec** under it.

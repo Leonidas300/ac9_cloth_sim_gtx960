@@ -309,7 +309,10 @@ class AC9_OT_MeasureDelete(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        return selected(context) is not None
+        if selected(context) is None:
+            cls.poll_message_set(tx("Select a measurement first"))
+            return False
+        return True
 
     def execute(self, context):
         return {'FINISHED'} if delete_selected(context, self.report) else {'CANCELLED'}

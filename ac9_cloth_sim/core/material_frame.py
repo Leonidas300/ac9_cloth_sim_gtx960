@@ -22,12 +22,19 @@ def _geometry(pc):
     return {k: copy.deepcopy(pc.get(k, [])) for k in ('edges', 'internals')}
 
 
+_NUMBER = (int, float, np.number)
+
+
+def _number(x):
+    return isinstance(x, _NUMBER)
+
+
 def _references(pc):
     out = {}
     def visit(value, path):
         if not isinstance(value, (list, tuple, np.ndarray)):
             return
-        if len(value) == 2 and all(isinstance(x, (int, float, np.number)) for x in value):
+        if len(value) == 2 and _number(value[0]) and _number(value[1]):
             out[path] = np.asarray(value, float).reshape(1, 2)
         else:
             for i, child in enumerate(value):
@@ -46,7 +53,9 @@ def legacy_translation(old, new):
     This is deliberately not a bounding-box fit, a rotation fit or a mesh-count test.
     New/missing/reversed edges, changed handles and local edits invalidate recovery.
     """
-    a, b = _references(old), _references(new)
+    a = _references(old)
+    # the same lines read the same points: a piece the edit did not touch is read once (2026-12-10)
+    b = a if all(old.get(k, []) == new.get(k, []) for k in ('edges', 'internals')) else _references(new)
     if not a or a.keys() != b.keys() or any(a[k].shape != b[k].shape for k in a):
         return None
     p, q = np.vstack(list(a.values())), np.vstack([b[k] for k in a])
@@ -199,7 +208,7 @@ def map_piece(pc, mapping):
     def visit(value):
         if not isinstance(value, (list, tuple)):
             return value
-        if len(value) == 2 and all(isinstance(x, (int, float, np.number)) for x in value):
+        if len(value) == 2 and _number(value[0]) and _number(value[1]):
             return map_points([value], mapping)[0].tolist()
         return [visit(child) for child in value]
     for kind in ('edges', 'internals'):
@@ -208,6 +217,11 @@ def map_piece(pc, mapping):
                 if item.get(key):
                     item[key] = visit(item[key])
     return out
+
+
+def _identity(mapping):
+    r, t, angle = mapping
+    return angle == 0 and not np.any(t) and np.array_equal(r, np.eye(2))
 
 
 def normalized_target(old_spec, new_spec, pattern, sources=None):
@@ -223,6 +237,10 @@ def normalized_target(old_spec, new_spec, pattern, sources=None):
         if mapping is None:
             continue
         maps[n] = mapping
+        if _identity(mapping):
+            # a piece not moved in the layout (most of them on a G of one piece): already a copy, nothing to map
+            # (mapping it copied and walked every piece of the pattern on each edit, 2026-12-10)
+            continue
         spec['pieces'][i] = map_piece(pc, mapping)
         if n in names:
             key = f'V{names.index(n)}'

@@ -21,7 +21,9 @@ KNOWN_FILES = frozenset((MARKER, 'worker.lock', 'console.txt', 'progress.txt', '
                          'held.json', 'held_tmp.json',
                          # the add-on writes these two through a temporary file (dress.py: grab and params); one
                          # left by a Blender that stopped mid-write must not make the runtime look foreign
-                         'grab.json.tmp', 'params.json.tmp'))
+                         'grab.json.tmp', 'params.json.tmp',
+                         # painted pins moved in Live (pin_live writes the first, newton_vbd the second)
+                         'pin_move.json', 'pin_move.json.tmp', 'pin_state.json', 'pin_state.json.tmp'))
 
 
 def io_path(path, *, force=False):
@@ -147,7 +149,8 @@ class RuntimeOwner:
                 data = dict(version=1, token=self.token, stage=_canonical(self.stage),
                             directory=str(self.directory), owner_pid=os.getpid(), created_ns=time.time_ns(), phase='allocated')
                 _write(self.directory / MARKER, data)
-                for key, name in [('grab_file', 'grab.json'), ('params_file', 'params.json')]:
+                for key, name in [('grab_file', 'grab.json'), ('params_file', 'params.json'),
+                                  ('pin_move_file', 'pin_move.json'), ('pin_state_file', 'pin_state.json')]:
                     if config.get(key) is not None and config.get(key) != '':
                         source = Path(config[key])
                         target = self.directory / name

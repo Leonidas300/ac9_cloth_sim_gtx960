@@ -100,13 +100,15 @@ def prepare(context, h, previous, shown, folder, gate, last_frame):
     stage = os.path.join(folder, 's1');os.makedirs(stage,exist_ok=True)
     with open(os.path.join(previous,'s1','config.json'),encoding='utf8')as source:cfg=json.load(source)
     for key,value in list(cfg.items()):
-        if key not in ('pattern','params_file','grab_file','checkpoint_in','checkpoint_out') and isinstance(value,str) and os.path.isfile(value):
+        if key not in ('pattern','params_file','grab_file','pin_move_file','pin_state_file','checkpoint_in','checkpoint_out') and isinstance(value,str) and os.path.isfile(value):
             target=os.path.join(folder,key+'_'+os.path.basename(value))
             shutil.copy2(value,target);cfg[key]=target
     cfg['pattern']=os.path.join(folder,RR.PATTERN)
     cfg['checkpoint_in']=os.path.join(folder,'source_checkpoint.npz')
     cfg['checkpoint_out']=os.path.join(stage,'live_checkpoint.npz')
     cfg['params_file']=os.path.join(folder,'params.json');cfg['grab_file']=os.path.join(folder,'grab.json')
+    for key,name in (('pin_move_file','pin_move.json'),('pin_state_file','pin_state.json')):
+        if key in cfg:cfg[key]=os.path.join(folder,name)   # never the previous run's moves (painted pins in Live)
     shutil.copy2(checkpoint,cfg['checkpoint_in'])
     with open(os.path.join(stage,'config.json'),'w',encoding='utf8')as output:json.dump(cfg,output)
     info.update(dir=folder,kind='live',stages=['Live: resume saved simulation state'],prep_s=0.,

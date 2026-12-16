@@ -527,7 +527,10 @@ def delete_node(spec, name, lid, i):
     def drop(N, C, closed, k):
         n = len(N)
         if n - 1 < (3 if closed else 2):
-            raise ValueError(rpt("a line keeps at least 3 points" if closed else "a line keeps at least 2 points: X on the line removes it"))
+            from . import spec as S
+            raise ValueError(rpt("a line keeps at least 3 points" if closed else
+                                 "a line keeps at least 2 points: right-click the line and choose {0} to delete it",
+                                 *(() if closed else (rpt(S.WHOLE_LINE_NAME),))))
         if not closed and k in (0, n - 1):
             return np.delete(N, k, axis=0), (C[1:] if k == 0 else C[:-1])
         sl, sr = (k - 1) % n, k

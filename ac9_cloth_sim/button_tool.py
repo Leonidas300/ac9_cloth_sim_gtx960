@@ -588,7 +588,7 @@ class AC9_OT_SimButtonContext(bpy.types.Operator):
         if hit is not None and hit[0] not in _selected(context, spec):
             set_selection(context, [hit[0]])
         if not _selected(context, spec):
-            self.report({'INFO'}, MSG.message("Click a button first"))
+            self.report({'WARNING'}, MSG.message("Click a button first"))
             return {'CANCELLED'}
         bpy.ops.wm.call_menu(name=AC9_MT_SimButtonContext.bl_idname)
         return {'FINISHED'}

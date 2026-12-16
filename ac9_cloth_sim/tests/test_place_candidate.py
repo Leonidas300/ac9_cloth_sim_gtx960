@@ -253,7 +253,8 @@ class PlacementCandidate(unittest.TestCase):
         context=Context()
         result=PL.AC9_OT_SimPlace._modal(op,context,SimpleNamespace(type='LEFTMOUSE',value='RELEASE',ctrl=True,mouse_region_x=21,mouse_region_y=31))
         self.assertEqual(result,{'FINISHED'})
-        self.assertEqual(SEL.pieces(self.ctx), ['A'])
+        # placed: deselected (user 2026-12-12), and the cover it was dropped on is not picked either
+        self.assertEqual(SEL.pieces(self.ctx), [])
         np.testing.assert_array_equal(PV._world_co(cover), before)
 
     def test_gesture_shared_mirror_unselected_half_is_a_destination(self):
@@ -356,7 +357,7 @@ class PlacementCandidate(unittest.TestCase):
         wide.value = 0.
         body.active_shape_key_index = 0
         body.show_only_shape_key = False
-        cache = {}
+        cache, hover_cache = {}, {}
         observations = []
 
         def check():
@@ -364,6 +365,10 @@ class PlacementCandidate(unittest.TestCase):
             fast = PC.build(self.ctx, self.sp, ['A'], cache=cache)
             slow = PC.build(self.ctx, self.sp, ['A'])
             np.testing.assert_array_equal(fast['X'][0], slow['X'][0])
+            # the hover's outline leaves the start-in-body search out: the same vertices, in the body or not
+            PC.build(self.ctx, self.sp, ['A'], cache=hover_cache, in_body=False)
+            hover = PC.build(self.ctx, self.sp, ['A'], cache=hover_cache, in_body=False)
+            np.testing.assert_array_equal(hover['X'][0], slow['X'][0])
             self.assertEqual(fast['res']['in_body'], slow['res']['in_body'])
             observations.append(sum(map(len, fast['res']['in_body'].values())))
 
@@ -380,6 +385,74 @@ class PlacementCandidate(unittest.TestCase):
         check()
         self.measurements['cached_body'] = dict(conditions=len(observations), body_inside=observations,
                                                 all_vertices_exact=True)
+
+    def test_pattern_pick_starts_the_mesh_the_hover_reads(self):
+        """A pick in the pattern starts the picked, not placed piece's mesh on a background thread; the hover's
+        first outline takes that mesh over (no meshing on the main thread) and gets the same vertices."""
+        from ac9_cloth_sim import place_preview as PP, pattern_view, toolbar as TB
+        from ac9_cloth_sim.core import pattern_build as PBD
+        sp = copy.deepcopy(self.sp)
+        draft.add_polygon(sp, [[400, 0], [730, 0], [760, 260], [400, 240]], name='N')
+        store.put(self.ctx, sp)
+        pattern_view.rebuild(self.ctx, *store.get(self.ctx))
+        PBD._INTERIOR.clear()
+        D._BUILD_CACHE[:] = []
+        self.assertTrue(TB.select_piece(self.ctx, 'N'))
+        self.assertEqual(SEL.pieces(self.ctx), ['N'])
+        self.assertTrue(PP.warm(self.ctx))
+        thread = D._PREWARM['thread']
+        self.assertIsNotNone(thread)
+        thread.join(30)
+        self.assertIsNotNone(D._PREWARM['result'])
+        hover = dict(store.get(self.ctx)[0])
+        hover['placement'] = dict(hover['placement'], N=dict(guide='torso', theta=200., h=10., anchor=[580, 120]))
+        with patch.object(PBD, '_interior', side_effect=AssertionError('meshed on the main thread')):
+            got = PC.build(self.ctx, hover, ['N'], cache={}, in_body=False)
+        self.assertIsNone(D._PREWARM['key'])          # handed over
+        PBD._INTERIOR.clear()
+        D._BUILD_CACHE[:] = []
+        fresh = PC.build(self.ctx, hover, ['N'], cache={}, in_body=False)
+        names = [str(v) for v in got['res']['pat']['names']]
+        np.testing.assert_array_equal(got['X'][names.index('N')], fresh['X'][names.index('N')])
+
+    def test_placed_piece_pick_starts_the_mesh_too(self):
+        """A pick of a placed piece starts the garment's mesh behind as well (the first pick after opening a heavy
+        file meshed the placed pieces on the main thread), and the pair check of the mesh's key is kept."""
+        from ac9_cloth_sim import place_preview as PP, pattern_view, toolbar as TB
+        from ac9_cloth_sim.core import internal_sync as IS
+        pattern_view.rebuild(self.ctx, *store.get(self.ctx))
+        D._BUILD_CACHE[:] = []
+        D._COMPATIBLE.clear()
+        self.assertIn('A', store.get(self.ctx)[0]['placement'])
+        self.assertTrue(TB.select_piece(self.ctx, 'A'))
+        self.assertTrue(PP.warm(self.ctx))
+        thread = D._PREWARM['thread']
+        self.assertIsNotNone(thread)
+        thread.join(30)
+        self.assertFalse(D.prewarm_running())
+        sp = store.get(self.ctx)[0]
+        with patch.object(IS, 'compatible', side_effect=AssertionError('asked again')):
+            D._build_key(sp, 6.0)                      # the same pieces: read from what was kept
+
+    def test_fold_order_read_once_per_drag(self):
+        """The folds' order is read once per drag / hover cache (never where the pieces are), and again when the
+        folds change."""
+        from ac9_cloth_sim.core import fold_resolve
+        real = fold_resolve.ordered_folds
+        calls = []
+
+        def counted(spec):
+            calls.append(1)
+            return real(spec)
+        cache = {}
+        with patch.object(fold_resolve, 'ordered_folds', side_effect=counted):
+            for theta in (90., 120., 150.):
+                sp = dict(self.sp, placement=dict(self.sp['placement'], A=dict(self.sp['placement']['A'], theta=theta)))
+                PC.build(self.ctx, sp, ['A'], cache=cache, in_body=False)
+            self.assertEqual(len(calls), 1)
+            folded = dict(sp, folds=[dict(piece='A', line='nope', deg=30.)])
+            PC.build(self.ctx, folded, ['A'], cache=cache, in_body=False)
+            self.assertEqual(len(calls), 2)
 
     def test_mixed_partner_and_existing_reset_survive_rehit(self):
         g = self.install_mixed_garment()

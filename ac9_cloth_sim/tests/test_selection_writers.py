@@ -19,6 +19,8 @@ ROOT = Path(__file__).resolve().parents[1]
 ALLOWED = {
     ('piece_move.py', 'restore'): 'transaction rollback restores object flags after logical projection, not a new pick',
     ('dress.py', 'execute'): "Edit Frame: the dressed garment object itself (not a piece) made active for its mode",
+    ('pin_paint.py', 'execute'): "Paint Pin: the pin canvas or the dressed garment (not a piece) made active for "
+                                 "Weight Paint",
     ('drape_fbx.py', 'read_meshes'): "an FBX imported only for its meshes and removed: the selection the import "
                                      "changed put back exactly as it was",
     ('operators.py', '_replace_bom'): "a failed BOM replace: the selection put back exactly as it was before",
@@ -70,7 +72,6 @@ def writers():
 READ_ALLOWED = {
     ('piece_move.py', '__init__'): 'transaction snapshots the active control and view for rollback; pieces come from SEL.piece_selection',
     ('placement.py', 'active_placed'): "the active placed object itself (its pose fields), not which pieces are picked",
-    ('ui.py', 'draw'): "the active placed object's pose fields (an object, not the pick)",
     ('operators.py', '_replace_bom'): "a BOM replace keeps the selection to put it back exactly on a failure",
     ('outside.py', 'move_selected'): "keeps the selection to put it back exactly on a failure",
 }

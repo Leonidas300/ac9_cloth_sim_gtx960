@@ -72,6 +72,9 @@ class SelectionContract(unittest.TestCase):
         spec = S.new_spec('SelectionContract')
         for i, n in enumerate(ALL):
             DR.add_polygon(spec, [[i * 100, 0], [i * 100 + 30, 0], [i * 100, 30]], name=n)
+            # placed, as every piece shown on a dressed garment is (an unplaced piece is not drawn from the result)
+            spec['placement'][n] = {'guide': S.FLAT, 'flat': {'o': [i * 100, 0, 0], 'R': [[1, 0, 0], [0, 1, 0], [0, 0, 1]]},
+                                    'anchor': [i * 100, 0]}
         ST.new_text(ctx, spec['name'])
         ST.text(ctx).write(S.dumps(spec))
         ST.invalidate()

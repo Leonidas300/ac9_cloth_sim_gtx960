@@ -712,7 +712,7 @@ class AC9_WT_EditSeams(bpy.types.WorkSpaceTool):
         ("ac9_cloth_sim.seam_notch", {"type": 'N', "value": 'PRESS'}, None),
         ("ac9_cloth_sim.seam_notch", {"type": 'N', "value": 'PRESS', "ctrl": True}, {"properties": [("one_side", True)]}),
         ("ac9_cloth_sim.context_menu", {"type": 'RIGHTMOUSE', "value": 'PRESS'}, {"properties": [("tool", 'EDIT_SEAMS')]}),
-    ) + TB.DELETE_KEYS
+    )
 
     def draw_settings(context, layout, tool):
         TB.header_hint(layout, 'EDIT_SEAMS')

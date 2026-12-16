@@ -234,7 +234,13 @@ class AC9_OT_SimImportBOM(bpy.types.Operator, ImportHelper):
     @classmethod
     def poll(cls, context):
         from .dress import AC9_OT_SimDress
-        return AC9_OT_SimDress.running() is None and context.mode == 'OBJECT'
+        if AC9_OT_SimDress.running() is not None:
+            cls.poll_message_set(tx("Not while a simulation runs"))
+            return False
+        if context.mode != 'OBJECT':
+            cls.poll_message_set(tx("Return to Object Mode first"))
+            return False
+        return True
 
     def draw(self, context):
         self.layout.label(text_ctxt=CTX, text='Discards the current 3D and placement', icon='ERROR')
@@ -503,12 +509,9 @@ class AC9_OT_SimSwitchGarment(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        from . import dress as D, guide_edit
+        from . import dress as D
         if D.AC9_OT_SimDress.running():
             cls.poll_message_set(tx("Not while a simulation runs"))
-            return False
-        if guide_edit.editing():
-            cls.poll_message_set(tx("Finish Edit Guides first (Done)"))
             return False
         if context.mode != 'OBJECT':
             cls.poll_message_set(tx("Return to Object Mode first"))
@@ -831,7 +834,7 @@ class AC9_OT_SimFoldMatchMirror(bpy.types.Operator):
     def execute(self, context):
         from . import place_fold as PF
         if PF.sync_twin(context, self.piece, self.line) is None:
-            self.report({'INFO'}, MSG.message("No mirror line to match"))
+            self.report({'WARNING'}, MSG.message("No mirror line to match"))
             return {'CANCELLED'}
         _tag_redraw(context)
         return {'FINISHED'}
@@ -1019,7 +1022,11 @@ class AC9_OT_SimInvertPieceSelection(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        return store.get(context)[0] is not None
+        spec = store.get(context)[0]
+        if spec is None:
+            cls.poll_message_set(tx("No pattern yet: Import BOM, or draw a piece"))
+            return False
+        return True
 
     def execute(self, context):
         # user 2026-10-25: a button, not Blender's Ctrl+I (that inverts the body and the guides too). The pieces of
@@ -1747,7 +1754,11 @@ class AC9_OT_SimFabricRemove(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        return store.get(context)[0] is not None
+        spec = store.get(context)[0]
+        if spec is None:
+            cls.poll_message_set(tx("No pattern yet: Import BOM, or draw a piece"))
+            return False
+        return True
 
     def execute(self, context):
         spec = _fabric_spec(context)
@@ -1773,7 +1784,11 @@ class AC9_OT_SimFabricDefault(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        return store.get(context)[0] is not None
+        spec = store.get(context)[0]
+        if spec is None:
+            cls.poll_message_set(tx("No pattern yet: Import BOM, or draw a piece"))
+            return False
+        return True
 
     def execute(self, context):
         spec = _fabric_spec(context)
@@ -1818,7 +1833,11 @@ class AC9_OT_SimFabricSelect(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        return store.get(context)[0] is not None
+        spec = store.get(context)[0]
+        if spec is None:
+            cls.poll_message_set(tx("No pattern yet: Import BOM, or draw a piece"))
+            return False
+        return True
 
     def invoke(self, context, event):
         self.extend = event.shift
@@ -1863,7 +1882,7 @@ class AC9_OT_SimColliderSelect(bpy.types.Operator):
         try:
             ob.select_set(not ob.select_get() if self.extend else True)   # Shift takes it out again
         except RuntimeError:                          # hidden from the view layer
-            self.report({'INFO'}, MSG.message("The object is hidden"))
+            self.report({'WARNING'}, MSG.message("The object is hidden"))
             return {'CANCELLED'}
         if ob.select_get():
             context.view_layer.objects.active = ob
@@ -1907,7 +1926,11 @@ class AC9_OT_SimFabricPreset(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        return store.get(context)[0] is not None
+        spec = store.get(context)[0]
+        if spec is None:
+            cls.poll_message_set(tx("No pattern yet: Import BOM, or draw a piece"))
+            return False
+        return True
 
     def execute(self, context):
         from . import tool_tab as TT
@@ -1970,7 +1993,11 @@ class AC9_OT_SimFabricEdit(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        return store.get(context)[0] is not None
+        spec = store.get(context)[0]
+        if spec is None:
+            cls.poll_message_set(tx("No pattern yet: Import BOM, or draw a piece"))
+            return False
+        return True
 
     def invoke(self, context, event):
         spec = _fabric_spec(context)
@@ -2057,7 +2084,11 @@ class AC9_OT_SimInterliningPreset(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        return store.get(context)[0] is not None
+        spec = store.get(context)[0]
+        if spec is None:
+            cls.poll_message_set(tx("No pattern yet: Import BOM, or draw a piece"))
+            return False
+        return True
 
     def execute(self, context):
         from . import tool_tab as TT
@@ -2089,7 +2120,11 @@ class AC9_OT_SimInterliningEdit(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        return store.get(context)[0] is not None
+        spec = store.get(context)[0]
+        if spec is None:
+            cls.poll_message_set(tx("No pattern yet: Import BOM, or draw a piece"))
+            return False
+        return True
 
     def invoke(self, context, event):
         spec = _fabric_spec(context)
@@ -2141,7 +2176,11 @@ class AC9_OT_SimInterliningRemove(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        return store.get(context)[0] is not None
+        spec = store.get(context)[0]
+        if spec is None:
+            cls.poll_message_set(tx("No pattern yet: Import BOM, or draw a piece"))
+            return False
+        return True
 
     def execute(self, context):
         spec = _fabric_spec(context)
@@ -2166,7 +2205,11 @@ class AC9_OT_SimInterliningSelect(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        return store.get(context)[0] is not None
+        spec = store.get(context)[0]
+        if spec is None:
+            cls.poll_message_set(tx("No pattern yet: Import BOM, or draw a piece"))
+            return False
+        return True
 
     def invoke(self, context, event):
         self.extend = event.shift

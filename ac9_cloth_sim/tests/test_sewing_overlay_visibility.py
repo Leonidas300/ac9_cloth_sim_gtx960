@@ -35,7 +35,7 @@ class SewingVisibility(unittest.TestCase):
         bind(O,'bpy',NS(context=self.ctx))
         bind(O,'gpu',NS(state=NS(blend_set=lambda *a:None,depth_test_set=lambda *a:None,point_size_set=lambda *a:None),
                         shader=NS(from_builtin=lambda *a:Shader())))
-        for name in ('_draw_gone_view','_draw_gone_px','_draw_hidden_px','_draw_frames_px'):
+        for name in ('_draw_gone_view','_draw_gone_px','_draw_hidden_px'):
             bind(O,name,lambda *a:None)
         bind(O.store,'get',lambda *a:({'pieces':[]},{}));bind(O.PV,'layout_empty',lambda *a:True)
         bind(O.store,'active_seam',lambda *a:{'id':'S1'})

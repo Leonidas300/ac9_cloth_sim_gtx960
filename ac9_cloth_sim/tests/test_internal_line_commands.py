@@ -3,6 +3,7 @@ import copy, inspect, unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 import bpy
+import numpy as np
 from ac9_cloth_sim import draft_tool as T, spread_ui as U
 from ac9_cloth_sim.core import draft as D, spec as S
 
@@ -176,6 +177,138 @@ class ToolTabMatchesMenu(unittest.TestCase):
         self.assertEqual(groups[0], ["Reverse Direction"])
         self.assertEqual(groups[1], ["Match Length A", "Match Length B"])
         self.assertEqual(groups[-1], ["Turn Off", "Delete"])
+
+
+class EditDeletesWholeLineAndPickedPoints(unittest.TestCase):
+    """Edit Pieces (user 2026-12-08): the right-click on a line's point, end or span deletes the line whole; X on
+    several picked corners and line points removes them all at once."""
+
+    def test_edit_menu_has_the_whole_line_row(self):
+        sp = fixture()
+        for hit in (('iend', 'A', 'I1', 'start'), ('inode', 'A', 'I1', 2), ('iline', 'A', 'I1', 1)):
+            rows = [r for r in T.menu_items(sp, hit, 'EDIT_PATTERN') if r]
+            self.assertIn(("Delete Whole Line", 'ac9_cloth_sim.delete_internal_line', '', dict(piece='A', line='I1')),
+                          rows, hit)
+        # Whole Pieces keeps its own Delete (the picked lines together)
+        rows = [r for r in T.menu_items(sp, ('iline', 'A', 'I1'), 'TRANSFORM_PATTERN') if r]
+        self.assertFalse(any(r[1] == 'ac9_cloth_sim.delete_internal_line' for r in rows))
+
+    def test_whole_line_row_deletes_the_named_line_in_edit(self):
+        sp = fixture()
+        out = {}
+        op = SimpleNamespace(piece='A', line='I1', report=lambda *a: None)
+        with patch.object(T.store, 'get', return_value=(sp, {})),                 patch.object(T.VV, 'pattern_names', return_value={'A', 'B'}),                 patch.object(T, 'commit', side_effect=lambda c, s, ch, old_spec=None: out.update(spec=s, ch=ch)):
+            self.assertEqual(inspect.unwrap(T.AC9_OT_SimDeleteInternalLine.execute)(op, bpy.context), {'FINISHED'})
+        self.assertEqual([it['id'] for it in D.piece(out['spec'], 'A')['internals']], ['I2'])
+        self.assertEqual(out['ch'], ['A'])
+        self.assertEqual(len(D.piece(sp, 'A')['internals']), 2)                 # the stored pattern untouched
+        op = SimpleNamespace(piece='A', line='I9', report=lambda *a: None)
+        with patch.object(T.store, 'get', return_value=(sp, {})):
+            self.assertEqual(inspect.unwrap(T.AC9_OT_SimDeleteInternalLine.execute)(op, bpy.context), {'CANCELLED'})
+
+    def hexagon(self):
+        sp = S.new_spec('Picked points')
+        D.add_polygon(sp, [[0, 0], [200, 0], [300, 100], [200, 200], [0, 200], [-100, 100]], name='A')
+        D.add_internal(sp, 'A', [[0, 100], [50, 100], [100, 100], [150, 100], [200, 100]], mirror=False, authored=True)
+        assert not D.problems(sp, ['A'])
+        return sp
+
+    def test_remove_points_takes_every_picked_point(self):
+        from ac9_cloth_sim.core import iline as IL
+        sp = self.hexagon()
+        pc = D.piece(sp, 'A')
+        corners = [('A', pc['edges'][2]['id']), ('A', pc['edges'][5]['id'])]
+        points = [('A', 'I1', 1), ('A', 'I1', 3)]
+        ch, n, left = T.remove_points(sp, corners, points)
+        self.assertEqual((ch, n, left), (['A'], 4, 0))
+        pc = D.piece(sp, 'A')
+        self.assertEqual(len(pc['edges']), 4)
+        self.assertEqual(IL.shape(D.internal(pc, 'I1'))[0].tolist(), [[0, 100], [100, 100], [200, 100]])
+        self.assertFalse(D.problems(sp, ['A']))
+
+    def test_remove_points_finds_a_point_moved_by_a_copy_and_tells_one_left(self):
+        """A mirror line is copied again after each removal (stored to 1e-4 mm): a picked point moved that little is
+        still found; one moved further is kept and counted, not skipped silently."""
+        from ac9_cloth_sim.core import iline as IL
+        real = IL.delete_node
+        for shift, want in ((5e-4, (2, 0)), (0.1, (1, 1))):
+            sp = self.hexagon()
+
+            def moved(spec, name, lid, i, shift=shift):
+                ch = real(spec, name, lid, i)
+                it = D.internal(D.piece(spec, name), lid)
+                N, C, _, _ = IL.shape(it)
+                IL.set_shape(it, np.asarray(N, float) + [0.0, shift], C)
+                return ch
+            with patch.object(IL, 'delete_node', side_effect=moved):
+                _, n, left = T.remove_points(sp, [], [('A', 'I1', 1), ('A', 'I1', 3)])
+            self.assertEqual((n, left), want, shift)
+
+    def test_remove_points_refuses_a_piece_left_with_two_corners(self):
+        sp = self.hexagon()
+        pc = D.piece(sp, 'A')
+        with self.assertRaises(ValueError):
+            T.remove_points(sp, [('A', e['id']) for e in pc['edges'][:4]], [])
+
+    def test_x_with_points_picked_removes_them_in_one_step(self):
+        sp = self.hexagon()
+        pc = D.piece(sp, 'A')
+        out, said = {}, []
+        op = SimpleNamespace(report=lambda kind, m: said.append(str(m)))
+        with patch.object(T, '_csel', [('A', pc['edges'][1]['id']), ('A', pc['edges'][4]['id'])]),                 patch.object(T, '_psel', [('A', 'I1', 2)]), patch.object(T.store, 'get', return_value=(sp, {})),                 patch.object(T, 'select_corner'), patch.object(T, 'select_ipoint'),                 patch.object(T, 'commit', side_effect=lambda c, s, ch, old_spec=None: out.update(spec=s) or ''):
+            self.assertEqual(T._remove_picked(op, bpy.context), {'FINISHED'})
+        self.assertEqual(len(D.piece(out['spec'], 'A')['edges']), 4)
+        self.assertEqual(len(D.piece(sp, 'A')['edges']), 6)                    # worked on a copy
+
+
+class EditXOnLineEnds(unittest.TestCase):
+    """Edit Pieces' X on an internal line's end removes that point, as on any other point of the line (user
+    2026-12-08: one way for X on a line's points); a line of 2 points refuses and points at the right-click's
+    Delete Whole Line, and X on a span never deletes the line."""
+
+    def _x(self, sp, hit):
+        import json
+        out, said = {}, []
+        op = SimpleNamespace(action='REMOVE', target=json.dumps(list(hit)), report=lambda kind, m: said.append(m))
+        with patch.object(T.store, 'get', return_value=(sp, {})), patch.object(T, 'tool_mode', return_value='EDIT'),                 patch.object(T, 'commit', side_effect=lambda c, s, ch, old_spec=None: out.update(spec=s, ch=ch)):
+            got = inspect.unwrap(T.AC9_OT_SimPatternEdit.invoke)(op, bpy.context, SimpleNamespace())
+        return got, out, said
+
+    def test_x_on_an_end_removes_that_point(self):
+        from ac9_cloth_sim.core import iline as IL
+        for end, want in (('start', [[125, 100], [125, 200], [125, 300], [125, 400]]),
+                          ('end', [[125, 0], [125, 100], [125, 200], [125, 300]])):
+            sp = fixture()
+            got, out, _ = self._x(sp, ('iend', 'A', 'I1', end))
+            self.assertEqual(got, {'FINISHED'}, end)
+            self.assertEqual(IL.shape(D.internal(D.piece(out['spec'], 'A'), 'I1'))[0].tolist(), want)
+            self.assertEqual(len(IL.shape(D.internal(D.piece(sp, 'A'), 'I1'))[0]), 5)   # worked on a copy
+
+    def test_seam_along_the_line_follows_the_shorter_line(self):
+        sp = fixture()
+        eid = D.piece(sp, 'B')['edges'][0]['id']
+        sp['seams'] = [dict(id='S1', a=dict(piece='A', line='I1', **{'from': 0., 'to': 1.}),
+                            b=dict(piece='B', **{'from': [eid, 0.], 'to': [eid, 1.]}))]
+        self.assertFalse(D.problems(sp, ['A', 'B']))
+        got, out, _ = self._x(sp, ('iend', 'A', 'I1', 'end'))
+        self.assertEqual(got, {'FINISHED'})
+        self.assertEqual([sm['id'] for sm in out['spec']['seams']], ['S1'])
+        self.assertAlmostEqual(S.side_length(out['spec'], out['spec']['seams'][0]['a']), 300.0, places=3)
+        self.assertFalse(D.problems(out['spec'], ['A', 'B']))
+
+    def test_two_point_line_refuses_pointing_at_the_right_click(self):
+        sp = fixture()
+        got, out, said = self._x(sp, ('iend', 'A', 'I2', 'start'))
+        self.assertEqual(got, {'CANCELLED'})
+        self.assertFalse(out)
+        self.assertIn(S.WHOLE_LINE_NAME, T.MSG.render(said[-1]))
+
+    def test_x_on_a_span_keeps_the_line_and_points_at_the_right_click(self):
+        sp = fixture()
+        got, out, said = self._x(sp, ('iline', 'A', 'I1', 1))
+        self.assertEqual(got, {'CANCELLED'})
+        self.assertFalse(out)
+        self.assertIn(S.WHOLE_LINE_NAME, T.MSG.render(said[-1]))
 
 
 if __name__ == '__main__':

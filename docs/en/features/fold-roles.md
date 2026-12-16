@@ -82,16 +82,16 @@ Retyping the angle also aligns the names, but overwrites the partner line's fold
 
 Later folds, per-vertex edits after folding, or missing pre-fold records can prevent safe reconstruction. The current shape is retained and a reason is shown. An angle that could not be reflected stays pending and is checked before starting. A failed turning-side change restores both settings and shape. Missing partner lines are not automatically added merely by preparing placement or simulation.
 
-## Experimental Layers
+## Merge Fold
 
-Enable **Experimental Features** in preferences to show this setting.
+Shown under **Turns** for a line with a fold angle.
 
-| Layers | Cloth that is calculated |
+| Merge Fold | Cloth that is calculated |
 |---|---|
-| Both | Both layers; the default |
-| A only / B only | Calculates that side; the other follows as a second layer |
+| Don't Merge | Both layers; the default |
+| Merge into A / Merge into B | Calculates that side; the other is merged onto it and follows as a second layer |
 
-Use this for cases such as a folded, sewn-closed placket. It is read at the start and cannot change during a run. Layers can be chosen separately even with No Side. Hiding experimental features does not change the saved layer settings.
+Use this for cases such as a folded, sewn-closed placket or a vent's facing. It is read at the start and cannot change during a run. Merge Fold can be chosen separately even with No Side. It is not the piece Layer (which piece stays outside).
 
 ## Other internal-line settings
 

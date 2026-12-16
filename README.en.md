@@ -6,22 +6,22 @@ A Blender add-on for making garments while moving between 2D patterns and 3D clo
 Draw patterns, sew them together, dress an avatar, and check the silhouette and drape with a physics simulation.
 You can also start from existing patterns (BOM.xml, DXF) or a mesh with UV seams.
 
-**[User guide (English)](https://openfashion-labs.github.io/ac9_cloth_sim/) · [説明書（日本語）](https://openfashion-labs.github.io/ac9_cloth_sim/ja/)**
+**[Docs (English)](https://openfashion-labs.github.io/ac9_cloth_sim/) · [ドキュメント（日本語）](https://openfashion-labs.github.io/ac9_cloth_sim/ja/)**
 
 ## Requirements and development status
 
-Windows 64-bit / Blender 5.2 / NVIDIA GeForce RTX 20, 30, 40 or 50 series.
-See the user guide for detailed requirements and the scope of GPU verification.
+Windows 64-bit / Blender 5.2 (5.2.3 or later recommended) / NVIDIA GeForce RTX 20, 30, 40 or 50 series.
+See the docs for detailed requirements and the scope of GPU verification.
 
 This is alpha software. Features and controls may change. Saved .blend files may not open in a later version.
 
 ## Installation
 
-**[Installation steps (user guide)](https://openfashion-labs.github.io/ac9_cloth_sim/installation/)** — drag the button on the [Installation links](https://openfashion-labs.github.io/ac9_cloth_sim/installation/) into Blender. The user guide covers the first-time steps, adding the physics engine, and manual ZIP installation.
+**[Installation steps (docs)](https://openfashion-labs.github.io/ac9_cloth_sim/installation/)** — drag the button on the [Installation links](https://openfashion-labs.github.io/ac9_cloth_sim/installation/) into Blender. The docs cover the first-time steps, adding the physics engine, and manual ZIP installation.
 
 ## Help
 
-See the user guide for usage and troubleshooting. Report bugs through [Issues](https://github.com/openfashion-labs/ac9_cloth_sim/issues).
+See the docs for usage and troubleshooting. Report bugs through [Issues](https://github.com/openfashion-labs/ac9_cloth_sim/issues).
 
 ## License
 

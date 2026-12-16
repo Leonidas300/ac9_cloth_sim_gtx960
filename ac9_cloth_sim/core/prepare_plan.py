@@ -2,7 +2,7 @@
 """Read-only preparation plans. The caller owns persistence and Blender resource changes."""
 from dataclasses import dataclass
 import numpy as np
-from . import fabric as FA, presets, spec as S
+from . import fabric as FA, guide_kind as GK, presets, spec as S
 from ._i18n import rpt
 
 
@@ -35,10 +35,16 @@ def resolve(spec, panel, *, environ=None, local=None):
     effective['placement'], twins = S.mirror_twins(effective)
     torso = effective.get('guides', {}).get('torso')
     center_x = float(torso['o'][0]) if torso else 0.0
-    # no body is needed for pieces laid flat (user 2026-11-10); a piece on, and placed round, a guide needs the body
-    # (its girth, the arms left out, the push out of it: refused here, before a run starts) and that guide
+    # no body is needed for pieces laid flat (user 2026-11-10), nor round a guide of their own (added at the 3D cursor,
+    # a bag's: core/guide_kind.attached); a piece on, and placed round, a guide of the body's needs the body (its
+    # girth, the push out of it: refused here, before a run starts) and that guide
     pl_ = effective.get('placement', {})
-    if panel.body is None and any(p_.get('enabled', True) and p_['name'] in pl_ and not S.is_flat(pl_[p_['name']])
+    gs_ = effective.get('guides') or {}
+
+    def on_body(p):
+        g = p.get('guide')
+        return not S.is_flat(p) and (g not in gs_ or GK.attached(g, gs_[g]))
+    if panel.body is None and any(p_.get('enabled', True) and p_['name'] in pl_ and on_body(pl_[p_['name']])
                                   for p_ in effective['pieces']):
         raise ValueError('Pick the body in the Body panel')
     guides = effective.get('guides') or {}

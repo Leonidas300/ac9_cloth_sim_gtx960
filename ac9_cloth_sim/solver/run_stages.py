@@ -67,8 +67,10 @@ if sys.argv[1:2] == ['--standby']:
     _trace('prewarm_import_begin')
     try:
         runpy.run_path(_nvbd, run_name='__main__', init_globals={'_AC9_PREWARM': True})
-    except SystemExit:
-        pass
+    except SystemExit as _import_exit:
+        if _import_exit.code not in (None, 0):
+            _preload_progress(0, 'imports', 'failed', str(_import_exit))
+            _end(1)
     _trace('prewarm_import_end')
     _preload_progress(1, 'device')
     import warp as _wp
@@ -88,12 +90,19 @@ if sys.argv[1:2] == ['--standby']:
         # collision pipeline) import and define their kernels then (0.7 s on a first stage): a two-triangle cloth goes
         # through the same calls now. Nothing of it is kept; any failure here only leaves that time to the stage.
         import newton as _nt
+        from initial_prewarm import load_common as _load_common, add_static_mesh as _add_static_mesh
+        _trace('prewarm_parallel_begin')
+        _load_common(_wp, _wp.get_preferred_device())
+        _trace('prewarm_parallel_end')
         _b = _nt.ModelBuilder(gravity=(0.0, 0.0, -9.81))
         _b.add_cloth_mesh(vertices=[_wp.vec3(0.0, 0.0, 0.0), _wp.vec3(0.01, 0.0, 0.0), _wp.vec3(0.0, 0.01, 0.0),
                                     _wp.vec3(0.01, 0.01, 0.0)], indices=[0, 1, 2, 1, 3, 2], pos=_wp.vec3(0.0, 0.0, 0.0),
                           rot=_wp.quat_identity(), scale=1.0, vel=_wp.vec3(0.0, 0.0, 0.0), density=0.14, tri_ke=1.0e3,
                           tri_ka=1.0e3, tri_kd=0.0, edge_ke=1.0, edge_kd=0.0, particle_radius=0.002)
         _b.add_spring(0, 3, 1.0e3, 0.0, 0.0)
+        # A real garment also has a static mesh collider. Without one, setup
+        # never touches the mesh-contact and rigid-contact kernel variants.
+        _add_static_mesh(_b, _nt)
         _b.color(include_bending=True)
         _m = _b.finalize()
         _solver = _nt.solvers.SolverVBD(_m, iterations=1, particle_enable_self_contact=True,

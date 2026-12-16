@@ -22,6 +22,15 @@ except ImportError:         # loaded on its own, by file (tests, tools): this mo
                                                                       '..', 'solver', 'mesh_weld.py'))
     MW = _ilu.module_from_spec(_sp)
     _sp.loader.exec_module(MW)
+try:
+    from . import guide_kind as GK
+except ImportError:         # loaded on its own, by file
+    import importlib.util as _ilu
+    import os as _os
+    _sp = _ilu.spec_from_file_location('ac9_guide_kind', _os.path.join(_os.path.dirname(_os.path.abspath(__file__)),
+                                                                       'guide_kind.py'))
+    GK = _ilu.module_from_spec(_sp)
+    _sp.loader.exec_module(GK)
 
 
 class Body:
@@ -228,19 +237,19 @@ def _snap_points(name, g, m):
     def add(label, dirs, h):
         for dn in dirs:
             pts.append({'name': f"{label} {dn}", 'theta': round(_theta_of(g, _DIRS[dn]), 3), 'h': round(float(h), 3)})
-    if name == 'torso':
+    kind = GK.kind(name, g)
+    if kind == 'torso':
         for label, z in torso_levels(m).items():
             add(label, ('front', 'back', 'left', 'right'), z - zc)
-    elif name == 'neck':
+    elif kind == 'neck':
         add('neck', ('front', 'back'), 0.05 * TL)
-    elif name.startswith('arm'):
+    elif kind == 'arm':
         L = g['h1'] - g['h0']
-        side = ('left',) if name.endswith('L') else ('right',)
         for label, h in (('upper arm', g['h1'] - 0.2 * L), ('elbow', g['h1'] - 0.5 * L), ('wrist', g['h0'] + 0.08 * L)):
             add(label, ('top', 'front', 'back', 'under'), h)
-    elif name.startswith('leg'):
+    elif kind == 'leg':
         H = g['h1']
-        outer, inner = ('left', 'right') if name.endswith('L') else ('right', 'left')
+        outer, inner = ('left', 'right') if GK.side(name, g) == 'L' else ('right', 'left')
         for label, h in (('thigh', 0.8 * H), ('knee', 0.55 * H), ('ankle', 0.08 * H)):
             for dn, lab2 in (('front', 'front'), ('back', 'back'), (outer, 'outer'), (inner, 'inner')):
                 pts.append({'name': f"{label} {lab2}", 'theta': round(_theta_of(g, _DIRS[dn]), 3), 'h': round(float(h), 3)})
@@ -429,15 +438,18 @@ def _unit(v):
     return v / n if n > 0 else v
 
 
-def flat_frame(point_mm, normal, lift=2.0):
+def flat_frame(point_mm, normal, lift=2.0, up=None):
     """The frame of a piece laid flat at point_mm (mm) on a face with this normal (user 2026-11-10): its face along
     the normal, its +y the world up (Z) laid on the face -- Y when the face is level -- and its +x = ey x n, so that
     ex x ey = n as round a guide (wrap: +x counter-clockwise, +y along the axis, the face out). Lifted lift mm off
     the face. {'o': [x, y, z] mm, 'R': [ex, ey, n]}; on the ground (n = +Z): ex = +X, ey = +Y."""
     n = _unit(normal)
-    up = np.array([0.0, 0.0, 1.0])
-    if np.linalg.norm(np.cross(up, n)) < 1e-3:
-        up = np.array([0.0, 1.0, 0.0])
+    if up is not None and np.linalg.norm(np.cross(np.asarray(up, float), n)) > 1e-3:
+        up = np.asarray(up, float)          # a face of a guide: its own up (core/guide_shape.faces, user 2026-12-11)
+    else:
+        up = np.array([0.0, 0.0, 1.0])
+        if np.linalg.norm(np.cross(up, n)) < 1e-3:
+            up = np.array([0.0, 1.0, 0.0])
     ey = _unit(up - up.dot(n) * n)
     ex = np.cross(ey, n)
     o = np.asarray(point_mm, float) + float(lift) * n
@@ -522,7 +534,7 @@ def wrap_radii(guides, pieces, panels=()):
     cloth-sim-no-auto-judgment-default-rules-2026-11-02)."""
     total = {}
     for n, (gname, w, hgt) in pieces.items():
-        if gname in guides and gname.startswith('arm') and n in panels:
+        if gname in guides and GK.kind(gname, guides[gname]) in ('arm', 'custom') and n in panels:
             total[gname] = total.get(gname, 0.0) + w + WRAP_GAP
     out = {}
     for n, (gname, w, hgt) in pieces.items():
@@ -535,11 +547,15 @@ def wrap_radii(guides, pieces, panels=()):
     return out
 
 
-def ray_hit(gd, o, d):
-    """Nearest hit of a ray (mm) with the guides' cylinder walls: (name, theta_deg, h, t) or None."""
+def ray_hit(gd, o, d, far=False):
+    """Nearest hit of a ray (mm) with the guides' cylinder walls: (name, theta_deg, h, t) or None. far: where the ray
+    leaves each cylinder, the inside of its far wall (3D Placement's Inside, user 2026-12-11)."""
+    from . import guide_shape as GS
     best = None
     d = np.asarray(d, float) / np.linalg.norm(d)
     for name, g in gd.items():
+        if g.get('shape') == 'box':
+            continue                    # a box is not wrapped round: its faces are floors (core/guide_shape)
         Rm = np.asarray(g['R'], float)
         lo = Rm @ (np.asarray(o, float) - np.asarray(g['o'], float))
         ld = Rm @ d
@@ -551,7 +567,12 @@ def ray_hit(gd, o, d):
         disc = b * b - 4 * a * c
         if disc < 0:
             continue
-        for t in sorted(((-b - np.sqrt(disc)) / (2 * a), (-b + np.sqrt(disc)) / (2 * a))):
+        ts = sorted(((-b - np.sqrt(disc)) / (2 * a), (-b + np.sqrt(disc)) / (2 * a)), reverse=far)
+        if GS.has_floor(name, g):
+            # closed (a guide at the 3D cursor): the wall only where the ray meets it first (far: leaves by it) --
+            # a ray in through the top or the bottom lays on that end (guide_shape.ray_face), not on the far wall
+            ts = ts[:1]
+        for t in ts:
             if t <= 0:
                 continue
             p = lo + t * ld

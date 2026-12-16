@@ -584,7 +584,7 @@ def _tool(idname, label, desc, icon, tool):
         'bl_description': desc, 'bl_icon': _IC.tool_icon(idname), 'bl_widget': None,
         'bl_keymap': (("ac9_cloth_sim.tool_hover", {"type": 'MOUSEMOVE', "value": 'ANY'}, {"properties": [("tool", tool)]}),
                       ("ac9_cloth_sim.tool_click", {"type": 'LEFTMOUSE', "value": 'PRESS'}, {"properties": [("tool", tool)]}))
-                     + TB.DELETE_KEYS + TB.DRAW_MENU_KEYS,
+                     + TB.DRAW_MENU_KEYS,
         'draw_settings': staticmethod(draw_settings)})
 
 

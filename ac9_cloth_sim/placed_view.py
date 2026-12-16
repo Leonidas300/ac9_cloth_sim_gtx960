@@ -47,6 +47,8 @@ SIM_PROP = "ac9_from_sim"       # ... its shape was computed (a Local Sim's last
                                 #     Off): kept until Back to Adjusted Shape / Back to Placed Shape, which make it from the numbers again
 FOLD_PROP = "ac9_fold"          # ... folded over its lines by Fold (place_fold): the user's shape too
 SEAM_PROP = "ac9_to_seam"       # ... moved onto its seams by Part to Seam (place_seam): the user's shape too
+BORN_PROP = "ac9_born"        # ... shown where it was born on its original (born.py): the user's shape too (a piece of
+                                # its own after that, user 2026-12-10)
 LAID_PROP = "ac9_laid"          # ... laid on its sewn edge by Band on Edge (place_lay): the user's shape, laid again
                                 # by Simulate's lay (dress.py leaves it out of 'hand')
 KK_PROP = "ac9_kk"              # ... and its vertex k was the piece's mesh vertex k when it was made (a mirror-meshed
@@ -159,15 +161,15 @@ def hand_selection(context, names):
 
 
 def center_x(spec):
-    """World x (mm) of the plane a pair mirrors about: the torso guide's axis (the body's center), else 0."""
-    g = spec.get('guides', {}).get('torso')
-    return float(g['o'][0]) if g else 0.0
+    """World x (mm) of the plane a pair mirrors about: the body's center (core/spec.body_center), else 0."""
+    from .core import spec as S
+    return S.body_center(spec, 0)
 
 
 def center_y(spec):
-    """World y (mm) of the plane a front / back pair mirrors about: the torso guide's axis, else 0."""
-    g = spec.get('guides', {}).get('torso')
-    return float(g['o'][1]) if g else 0.0
+    """World y (mm) of the plane a front / back pair mirrors about: the body's center, else 0."""
+    from .core import spec as S
+    return S.body_center(spec, 1)
 
 
 PLANE_PROP = "ac9_mirror_plane"    # on a follower (link) and a Mirror-modified object: 'y' for a front / back pair
@@ -364,7 +366,7 @@ KEEP_PREFIX = "AC9_PlacedKeep_"
 KEEP_PROP = "ac9_keep"          # on a kept mesh: JSON {"piece", "garment", "matrix", "props"} (see keep)
 LOCAL_INPUT = 'ac9_local_input_mesh'     # the actual placement before the first local result; owned by its result mesh
 LOCAL_RECORD = 'ac9_local_input_record'
-KEEP_OB_PROPS = (SIM_PROP, HAND_PROP, FOLD_PROP, SEAM_PROP, LAID_PROP, KK_PROP, KEY_PROP, NV_PROP, ORG_PROP, ORIGIN_SHIFT_PROP, GEN_FRAME_PROP)
+KEEP_OB_PROPS = (SIM_PROP, HAND_PROP, FOLD_PROP, SEAM_PROP, LAID_PROP, BORN_PROP, KK_PROP, KEY_PROP, NV_PROP, ORG_PROP, ORIGIN_SHIFT_PROP, GEN_FRAME_PROP)
 BEFORE_SEAM_PROP = "ac9_before_seam"  # fake-user mesh: the prepared shape, never the fitted result
 
 
@@ -1020,7 +1022,7 @@ def drop(spec, *, owner=GO.CURRENT):
 
 def is_moved(ob):
     """Has the object (its own vertices, not the mirrored copy) left the shape it was made with?"""
-    if from_sim(ob) or ob.get(FOLD_PROP) or ob.get(SEAM_PROP) or ob.get(LAID_PROP):
+    if from_sim(ob) or ob.get(FOLD_PROP) or ob.get(SEAM_PROP) or ob.get(LAID_PROP) or ob.get(BORN_PROP):
         return True
     return moved_since_made(ob)
 
@@ -1604,51 +1606,115 @@ def matrix_for_pose(ob, pose):
             @ Matrix.Diagonal((*scale, 1.0)) @ Matrix.Translation(shift.tolist()))
 
 
+def _recentred(me, record, shift=None):
+    """(shift, record) putting a shape's origin on its vertices' mean, the world shape and canonical pose kept: the
+    local shift and the record (matrix, ORG / ORIGIN_SHIFT / GEN_FRAME) for it. None when there is nothing to move.
+    shift given: the record for that shift (the one the object's matrix took, see center_in_place)."""
+    if record.get('world'):
+        return None  # World-coordinate archives have no local origin to recenter.
+    if not me.vertices:
+        return None
+    if shift is None:
+        co = np.empty(len(me.vertices) * 3)
+        me.vertices.foreach_get('co', co)
+        shift = co.reshape(-1, 3).mean(0)
+    if np.abs(shift).max() < 1e-7:
+        return None
+    q = json.loads(json.dumps(record))
+    M = Matrix([q['matrix'][r * 4:r * 4 + 4] for r in range(4)])
+    org = q['props'].get(ORG_PROP)
+    if org is None:
+        gen = me.attributes.get(GEN_ATTR)
+        G = np.empty(len(me.vertices) * 3)
+        if gen is not None:
+            gen.data.foreach_get('vector', G)
+            G = G.reshape(-1, 3)
+            org = (0.5 * (G.min(0) + G.max(0)) * 1000.0).tolist()
+        else:
+            org = (np.array(M.translation) * 1000.0).tolist()
+    q['props'][ORG_PROP] = (np.asarray(org) + shift * 1000.0).tolist()
+    q['props'][ORIGIN_SHIFT_PROP] = (np.asarray(q['props'].get(ORIGIN_SHIFT_PROP, (0, 0, 0))) + shift).tolist()
+    if GEN_FRAME_PROP in q['props']:
+        frame = np.asarray(q['props'][GEN_FRAME_PROP]).reshape(4, 4)
+        q['props'][GEN_FRAME_PROP] = (frame @ np.asarray(Matrix.Translation(shift.tolist()))).ravel().tolist()
+    q['matrix'] = [float(v) for row in (M @ Matrix.Translation(shift.tolist())) for v in row]
+    return shift, q
+
+
+def _shift_mesh(me, shift):
+    """Move a mesh's vertices (and its saved before-fold positions) by -shift, in its own local frame."""
+    me.transform(Matrix.Translation((-shift).tolist()), shape_keys=True)
+    for attr in me.attributes:
+        if attr.name.startswith('ac9_fold_before_') and attr.domain == 'POINT' and attr.data_type == 'FLOAT_VECTOR':
+            V = np.empty(len(attr.data) * 3)
+            attr.data.foreach_get('vector', V)
+            attr.data.foreach_set('vector', (V.reshape(-1, 3) - shift).astype(np.float32).ravel())
+    me.update()
+
+
+def _pair_follower(ob, obs):
+    """The object following ob mirrored (its pair's following side, held by the AC9_Pair constraint), or None."""
+    fol = obs.get(ob.get(FOLLOWER_PROP)) if ob is not None and ob.get(FOLLOWER_PROP) else None
+    c = fol.constraints.get('AC9_Pair') if fol is not None and fol is not ob else None
+    return fol if c is not None and c.target is ob else None
+
+
+def center_in_place(context, spec, ob):
+    """The origin back on a placed object's shape without another mesh: its own vertices moved, the matrix and the
+    pose records with them (world shape unchanged). For a shape written where datablocks must not change (a fold
+    typed in the Tool tab's field runs from a property's setter: no undo step of its own, CLAUDE.md "Undo"), so
+    nothing is installed, freed or relinked. Left as they are: a pair's two sides as two objects (the follower is placed
+    by its leader's frame, and moving the leader would rewrite the follower, which a fold of the leader leaves exactly
+    as it was), an object in Edit Mode, and a mesh shared with another user or protected. Returns True when moved."""
+    if ob is None or ob.get(LEAD_PROP) or ob.mode == 'EDIT' or _pair_follower(ob, objects(spec)) is not None:
+        return False
+    me = ob.data
+    if me.users - int(me.use_fake_user) > 1 or _protected_mesh(me):
+        return False
+    record = shape_record(ob)
+    got = _recentred(me, record)
+    if got is None:
+        return False
+    before = np.array(ob.matrix_world, float)
+    ob.matrix_world = Matrix([got[1]['matrix'][r * 4:r * 4 + 4] for r in range(4)])
+    # the shift the stored (single precision) matrix took, not the one asked: the pose records add it in double, and
+    # the difference added up step by step (a Fold field dragged 2000 steps: 4e-4 mm, towards pose_of's 1e-3)
+    taken = (np.linalg.inv(before) @ np.array(ob.matrix_world, float))[:3, 3]
+    got = _recentred(me, record, shift=taken)
+    if got is None:
+        ob.matrix_world = Matrix(before.tolist())
+        return False
+    shift, q = got
+    _shift_mesh(me, shift)
+    for p in KEEP_OB_PROPS:
+        ob.pop(p, None)
+    for p, v in q['props'].items():
+        ob[p] = v
+    invalidate_shown()
+    return True
+
+
 def center_control_origins(context, spec, obs):
     """Put native gizmos on their source geometry, keeping shape and canonical pose.
 
     show_placed and build (each object it makes) call this. Each live/kept/prepared shape carries
     its own local frame; no current-world translation is copied into an archive.
+    A pair's following side (LEAD_PROP) is left as it is, as build and write_shape do: its matrix is its leader's
+    (the AC9_Pair constraint), so the matrix moved by the shift is undone and only the vertices' shift back shows.
+    A follower remeshed alone (Refresh after its piece's pattern changed, its leader unchanged) then sat off where it
+    was made by the shift (0.39 mm on a test shirt) and counted as moved by hand: placed again, it was never made again.
     """
+    obs = [ob for ob in obs if not ob.get(LEAD_PROP)]
     staged = []
     pending = []
     def centered(me, record):
-        if record.get('world'):
-            return None  # World-coordinate archives have no local origin to recenter.
-        if not me.vertices:
+        got = _recentred(me, record)
+        if got is None:
             return None
-        co = np.empty(len(me.vertices) * 3)
-        me.vertices.foreach_get('co', co)
-        shift = co.reshape(-1, 3).mean(0)
-        if np.abs(shift).max() < 1e-7:
-            return None
-        q = json.loads(json.dumps(record))
-        M = Matrix([q['matrix'][r * 4:r * 4 + 4] for r in range(4)])
-        org = q['props'].get(ORG_PROP)
-        if org is None:
-            gen = me.attributes.get(GEN_ATTR)
-            G = np.empty(len(me.vertices) * 3)
-            if gen is not None:
-                gen.data.foreach_get('vector', G)
-                G = G.reshape(-1, 3)
-                org = (0.5 * (G.min(0) + G.max(0)) * 1000.0).tolist()
-            else:
-                org = (np.array(M.translation) * 1000.0).tolist()
-        q['props'][ORG_PROP] = (np.asarray(org) + shift * 1000.0).tolist()
-        q['props'][ORIGIN_SHIFT_PROP] = (np.asarray(q['props'].get(ORIGIN_SHIFT_PROP, (0, 0, 0))) + shift).tolist()
-        if GEN_FRAME_PROP in q['props']:
-            frame = np.asarray(q['props'][GEN_FRAME_PROP]).reshape(4, 4)
-            q['props'][GEN_FRAME_PROP] = (frame @ np.asarray(Matrix.Translation(shift.tolist()))).ravel().tolist()
-        q['matrix'] = [float(v) for row in (M @ Matrix.Translation(shift.tolist())) for v in row]
+        shift, q = got
         clone = private_material_copy(me)
         pending.append(clone)
-        clone.transform(Matrix.Translation((-shift).tolist()), shape_keys=True)
-        for attr in clone.attributes:
-            if attr.name.startswith('ac9_fold_before_') and attr.domain == 'POINT' and attr.data_type == 'FLOAT_VECTOR':
-                V = np.empty(len(attr.data) * 3)
-                attr.data.foreach_get('vector', V)
-                attr.data.foreach_set('vector', (V.reshape(-1, 3) - shift).astype(np.float32).ravel())
-        clone.update()
+        _shift_mesh(clone, shift)
         return clone, q
     obs_all = objects(spec)
     try:
@@ -1672,9 +1738,8 @@ def center_control_origins(context, spec, obs):
         # Its world shape is kept, as link does.
         followers = []
         for ob, *_rest in staged:
-            fol = obs_all.get(ob.get(FOLLOWER_PROP)) if ob is not None and ob.get(FOLLOWER_PROP) else None
-            c = fol.constraints.get('AC9_Pair') if fol is not None and fol is not ob else None
-            if c is not None and c.target is ob:
+            fol = _pair_follower(ob, obs_all)
+            if fol is not None:
                 followers.append((fol, _world_co(fol), fol.matrix_world.copy()))
         for ob, prop, old, clone, record in staged:
             if ob is not None:

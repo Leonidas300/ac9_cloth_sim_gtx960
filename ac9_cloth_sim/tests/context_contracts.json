@@ -6,13 +6,14 @@
     "REVIEWED_AST:SYM_KEEP_RIGHT:80bc70defd87814283a74ecc2a276896e9af2b03395c667985747819cfe5b2fc",
     "REVIEWED_AST:TOOL_ID:10c800e678213c00db5ee6b6757cd3f1bf5086c40b038019657b52fff21c754f",
     "REVIEWED_AST:TRANSFORM_ID:4b9ccc0d1b8b6f9f9650fad63193ff3d497b63d33762e3a43f5f98cc5d65279e",
-    "REVIEWED_AST:_MENU_ITEMS:21a34a315d9ec0afcbeb2b59e6d7b1a403b83dd8277476975a2d4b1ad5b5a445",
-    "REVIEWED_AST:_MENU_ITEMS_T:331311882df69fe9717145b416a287aa5a4a9c5ecffc69dd4ecef0016a5289cf",
+    "REVIEWED_AST:_MENU_ITEMS:1c4c4149e883d494db327df135229d2dc790da35eea57600195bd1ae5414cb67",
+    "REVIEWED_AST:_MENU_ITEMS_T:8b9dc60b8a5cdbd6bf33710e4e9b4a2dfe9385322f77136393149234abed2d93",
     "REVIEWED_AST:_corner_rows:c1177f1627efcb9cc72978338c56422669eadb2f5201a5793b82fd6c4f9ad60f",
     "REVIEWED_AST:_csel:591327d2ebf759c7561d99eda3ea36c9a9156aab0f6105e78635378d9fca6913",
     "REVIEWED_AST:_dart_hit:fbc869b898d5007c291f10246d8c1bd14707da23d890a80040d88a05e0765579",
     "REVIEWED_AST:_esel:c326994c1d3922bda23e8f7da9d84e464c36da797eb52f3dd66f3cb946860b88",
     "REVIEWED_AST:_exists:370479b0f489898ea832c48ff4a6347bc3250cd1d8d4e9f02018559dc0074cb5",
+    "REVIEWED_AST:_experimental:9baf3210697507bf4699c19902ef6620745e54e0ac7b0a018590d400ab9a73ee",
     "REVIEWED_AST:_imore:64c6e53508cd69a8804512e1e8b3d1d251904d2ecd549d0c4f479f0a526cc8f6",
     "REVIEWED_AST:_ipoint_smooth_rows:a3fb6048b0c9a3912faf4995e96d582425459bcc938e2c754cbb368ed2e273a0",
     "REVIEWED_AST:_isel:42954bef994c4e43ccb449e451f7ee6d2302a688cabd3fa4780ea600717ece2a",
@@ -27,13 +28,14 @@
     "REVIEWED_AST:ipoint_index:847973b17713baca7768e2f25e7ba79400bdc0a030dfa52f6f926fe65107b060",
     "REVIEWED_AST:ipoint_key:75e2b393276074058749404296cd0c38245421f06a7ced57cf58cf100f8ad458",
     "REVIEWED_AST:ipoint_of:f08e45c484a092a6dffcc39f2981d864a77c04d7f5ccfe09da5d4965c2ed2827",
-    "REVIEWED_AST:menu_items:9c9249f7f701f038eaea0e5dd5a08c55d4c52cd80281649c177daf85bdfb585b",
+    "REVIEWED_AST:menu_items:ef17d27a3b3dad7e7d8a47691c55c2a3882f0ba8f89d2e99cef31dc6af2cf7c1",
     "REVIEWED_AST:numeric_row:de4787c4918481acbd85ab5cb5d0070362e2d7de9c8f102db308101e7d64a73e",
     "REVIEWED_AST:picked_lines:435bf7d40bd30c467a03dbd7b8a4d4e0fcd5764d111470a3494ea3d287f279c4",
     "REVIEWED_AST:selected_edges:d42592bfc1c4ad2b4f61361912bce9539eda0eb71c5516f7b55b9cf1ce488ffc",
     "REVIEWED_AST:span_points:17aec0c8e12fe274775b0994301bba1352c38f4b0a94c545e3bd447ded0f2fd4",
     "REVIEWED_AST:tool_mode:4b7887fba59c69393cede11d49d9fef53f11e108b0cc10da4b0381433d788b44",
     "REVIEWED_AST:vertex_ref:64810cca0d488a61995b47deb9a1db467249cafab441a350650b937bcb84db8a",
+    "REVIEWED_AST:whole_line_row:97ae1d35436ae81cedf1ff47482826c8fd517655b874805c25b41938f982f3f2",
     "_MENU_ITEMS:Tuple(elts=[Constant(value='ac9_cloth_sim.add_dart'), Constant(value='')], ctx=Load())",
     "_MENU_ITEMS:Tuple(elts=[Constant(value='ac9_cloth_sim.clear_placement'), Constant(value='')], ctx=Load())",
     "_MENU_ITEMS:Tuple(elts=[Constant(value='ac9_cloth_sim.cut_line'), Constant(value='')], ctx=Load())",
@@ -43,6 +45,8 @@
     "_MENU_ITEMS:Tuple(elts=[Constant(value='ac9_cloth_sim.match_length'), Constant(value='side=b')], ctx=Load())",
     "_MENU_ITEMS:Tuple(elts=[Constant(value='ac9_cloth_sim.mirror_copy'), Constant(value='')], ctx=Load())",
     "_MENU_ITEMS:Tuple(elts=[Constant(value='ac9_cloth_sim.mirror_pose'), Constant(value='')], ctx=Load())",
+    "_MENU_ITEMS:Tuple(elts=[Constant(value='ac9_cloth_sim.move_outside'), Constant(value='')], ctx=Load())",
+    "_MENU_ITEMS:Tuple(elts=[Constant(value='ac9_cloth_sim.move_to_seam'), Constant(value='')], ctx=Load())",
     "_MENU_ITEMS:Tuple(elts=[Constant(value='ac9_cloth_sim.parallel_line'), Constant(value='')], ctx=Load())",
     "_MENU_ITEMS:Tuple(elts=[Constant(value='ac9_cloth_sim.pattern_edit'), Constant(value='CURVE')], ctx=Load())",
     "_MENU_ITEMS:Tuple(elts=[Constant(value='ac9_cloth_sim.pattern_edit'), Constant(value='NOTCH')], ctx=Load())",
@@ -60,12 +64,15 @@
     "_MENU_ITEMS:Tuple(elts=[Constant(value='ac9_cloth_sim.seam_move_side'), Constant(value='')], ctx=Load())",
     "_MENU_ITEMS:Tuple(elts=[Constant(value='ac9_cloth_sim.seam_notch'), Constant(value='')], ctx=Load())",
     "_MENU_ITEMS:Tuple(elts=[Constant(value='ac9_cloth_sim.seam_notch'), Constant(value='one_side=True')], ctx=Load())",
+    "_MENU_ITEMS:Tuple(elts=[Constant(value='ac9_cloth_sim.settle_placed'), Constant(value='')], ctx=Load())",
     "_MENU_ITEMS:Tuple(elts=[Constant(value='ac9_cloth_sim.spread'), Constant(value='')], ctx=Load())",
     "_MENU_ITEMS:Tuple(elts=[Constant(value='ac9_cloth_sim.swap_sides'), Constant(value='')], ctx=Load())",
     "_MENU_ITEMS:Tuple(elts=[Constant(value='ac9_cloth_sim.symmetrize'), Constant(value='keep=LEFT')], ctx=Load())",
     "_MENU_ITEMS:Tuple(elts=[Constant(value='ac9_cloth_sim.symmetrize'), Constant(value='keep=RIGHT')], ctx=Load())",
     "_MENU_ITEMS:Tuple(elts=[Constant(value='ac9_cloth_sim.unlink_pair'), Constant(value='')], ctx=Load())",
+    "_MENU_ITEMS:Tuple(elts=[Constant(value='ac9_cloth_sim.unplace'), Constant(value='')], ctx=Load())",
     "_MENU_ITEMS_T:Tuple(elts=[Constant(value='ac9_cloth_sim.delete_internal'), Constant(value='')], ctx=Load())",
+    "_MENU_ITEMS_T:Tuple(elts=[Constant(value='ac9_cloth_sim.join_internal_lines'), Constant(value='')], ctx=Load())",
     "_MENU_ITEMS_T:Tuple(elts=[Constant(value='ac9_cloth_sim.pattern_transform'), Constant(value='mode=MOVE')], ctx=Load())",
     "_MENU_ITEMS_T:Tuple(elts=[Constant(value='ac9_cloth_sim.pattern_transform'), Constant(value='mode=ROTATE')], ctx=Load())",
     "_MENU_ITEMS_T:Tuple(elts=[Constant(value='ac9_cloth_sim.pattern_transform'), Constant(value='mode=SCALE')], ctx=Load())",
@@ -90,11 +97,13 @@
     "menu_items:CALL:Attribute(value=Name(id='_MENU_ITEMS', ctx=Load()), attr='get', ctx=Load())",
     "menu_items:CALL:Attribute(value=Name(id='it', ctx=Load()), attr='get', ctx=Load())",
     "menu_items:CALL:Attribute(value=Name(id='json', ctx=Load()), attr='dumps', ctx=Load())",
+    "menu_items:CALL:Attribute(value=Name(id='rows', ctx=Load()), attr='insert', ctx=Load())",
     "menu_items:CALL:Attribute(value=Name(id='sm', ctx=Load()), attr='get', ctx=Load())",
     "menu_items:CALL:Attribute(value=Name(id='spec', ctx=Load()), attr='get', ctx=Load())",
     "menu_items:CALL:Attribute(value=Subscript(value=Name(id='hit', ctx=Load()), slice=Constant(value=1), ctx=Load()), attr='startswith', ctx=Load())",
     "menu_items:CALL:Name(id='_corner_rows', ctx=Load())",
     "menu_items:CALL:Name(id='_dart_hit', ctx=Load())",
+    "menu_items:CALL:Name(id='_experimental', ctx=Load())",
     "menu_items:CALL:Name(id='_ipoint_smooth_rows', ctx=Load())",
     "menu_items:CALL:Name(id='bool', ctx=Load())",
     "menu_items:CALL:Name(id='dict', ctx=Load())",
@@ -107,10 +116,12 @@
     "menu_items:CALL:Name(id='numeric_row', ctx=Load())",
     "menu_items:CALL:Name(id='tx', ctx=Load())",
     "menu_items:CALL:Name(id='vertex_ref', ctx=Load())",
+    "menu_items:CALL:Name(id='whole_line_row', ctx=Load())",
     "menu_items:OP:ac9_cloth_sim.clone_shape",
     "menu_items:OP:ac9_cloth_sim.cut_out",
     "menu_items:OP:ac9_cloth_sim.delete_internal",
     "menu_items:OP:ac9_cloth_sim.hide_pieces",
+    "menu_items:OP:ac9_cloth_sim.lay_on_edge",
     "menu_items:OP:ac9_cloth_sim.measure_delete",
     "menu_items:OP:ac9_cloth_sim.measure_mirror",
     "menu_items:OP:ac9_cloth_sim.move_dart",
@@ -123,6 +134,7 @@
     "menu_items:Tuple(elts=[Constant(value='ac9_cloth_sim.clone_shape'), Constant(value=''), Dict(keys=[Constant(value='piece'), Constant(value='line')], values=[Subscript(value=Name(id='hit', ctx=Load()), slice=Constant(value=1), ctx=Load()), Subscript(value=Name(id='hit', ctx=Load()), slice=Constant(value=2), ctx=Load())])], ctx=Load())",
     "menu_items:Tuple(elts=[Constant(value='ac9_cloth_sim.cut_out'), Constant(value=''), Dict(keys=[Constant(value='piece'), Constant(value='line')], values=[Subscript(value=Name(id='hit', ctx=Load()), slice=Constant(value=1), ctx=Load()), Subscript(value=Name(id='hit', ctx=Load()), slice=Constant(value=2), ctx=Load())])], ctx=Load())",
     "menu_items:Tuple(elts=[Constant(value='ac9_cloth_sim.hide_pieces'), Constant(value='')], ctx=Load())",
+    "menu_items:Tuple(elts=[Constant(value='ac9_cloth_sim.lay_on_edge'), Constant(value='')], ctx=Load())",
     "menu_items:Tuple(elts=[Constant(value='ac9_cloth_sim.measure_delete'), Constant(value='')], ctx=Load())",
     "menu_items:Tuple(elts=[Constant(value='ac9_cloth_sim.measure_mirror'), Constant(value='')], ctx=Load())",
     "menu_items:Tuple(elts=[Constant(value='ac9_cloth_sim.move_dart'), Constant(value='')], ctx=Load())",
@@ -511,6 +523,11 @@
         "test_selection_ux.py:test_line_menu_explicit_id_preserves_mixed_piece_selection"
       ]
     },
+    "[\"TRANSFORM_PATTERN\", \"iline\", \"ac9_cloth_sim.join_internal_lines\", \"\", {}]": {
+      "tests": [
+        "test_tool_editing.py:test_join_lines_keeps_the_active_line"
+      ]
+    },
     "[\"TRANSFORM_PATTERN\", \"inode\", \"ac9_cloth_sim.set_gap\", \"\", {\"_invoke\": true, \"kind\": \"IPOINT\"}]": {
       "tests": [
         "test_numeric_size.py:test_symmetric_piece",
@@ -696,6 +713,27 @@
         "test_internal_line_commands.py:test_multiple_span_selections_keep_clicked_line_on_invoke",
         "test_internal_line_commands.py:test_missing_menu_target_refuses_without_fallback"
       ]
+    },
+    "[\"EDIT_PATTERN\", \"iend\", \"ac9_cloth_sim.delete_internal_line\", \"\", {}]": {
+      "tests": [
+        "test_internal_line_commands.py:test_edit_menu_has_the_whole_line_row",
+        "test_internal_line_commands.py:test_whole_line_row_deletes_the_named_line_in_edit"
+      ],
+      "outside_symmetry": null
+    },
+    "[\"EDIT_PATTERN\", \"iline\", \"ac9_cloth_sim.delete_internal_line\", \"\", {}]": {
+      "tests": [
+        "test_internal_line_commands.py:test_edit_menu_has_the_whole_line_row",
+        "test_internal_line_commands.py:test_whole_line_row_deletes_the_named_line_in_edit"
+      ],
+      "outside_symmetry": null
+    },
+    "[\"EDIT_PATTERN\", \"inode\", \"ac9_cloth_sim.delete_internal_line\", \"\", {}]": {
+      "tests": [
+        "test_internal_line_commands.py:test_edit_menu_has_the_whole_line_row",
+        "test_internal_line_commands.py:test_whole_line_row_deletes_the_named_line_in_edit"
+      ],
+      "outside_symmetry": null
     }
   }
 }

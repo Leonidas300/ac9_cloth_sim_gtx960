@@ -157,7 +157,7 @@ def require_integrity(context, spec=None, *, allow_missing=False, allow_rebuild=
     check = integrity(context, spec)
     if any(check[k] for k in ISSUES if not ((allow_missing and k == 'missing')
                                           or (allow_rebuild and k in ('missing', 'unexpected')))):
-        raise MSG.error(PatternIntegrityError, "Pattern objects are inconsistent; no edit was made. {0}", '; '.join(integrity_lines(check)))
+        raise MSG.error(PatternIntegrityError, "Pattern objects are inconsistent; no edit was made. {0}. Ctrl+Z, or Restore Pieces at the top of the AC9 Cloth Sim tab", '; '.join(integrity_lines(check)))
 
 
 RECOVERY_PROP = 'ac9_recovered_piece'
@@ -387,7 +387,7 @@ def update_pieces(context, spec, outlines, names):
     check['missing'] = tuple(n for n in check['missing'] if n not in names)
     if any(check[k] for k in ISSUES):
         from .i18n import tx
-        raise MSG.error(PatternIntegrityError, "Pattern objects are inconsistent; no edit was made. {0}", '; '.join(integrity_lines(check)))
+        raise MSG.error(PatternIntegrityError, "Pattern objects are inconsistent; no edit was made. {0}. Ctrl+Z, or Restore Pieces at the top of the AC9 Cloth Sim tab", '; '.join(integrity_lines(check)))
     emp = layout_empty(context, create=True)
     obs = piece_objects()
     coll = _collection(context)

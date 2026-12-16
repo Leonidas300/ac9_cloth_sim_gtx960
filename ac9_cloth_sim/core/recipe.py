@@ -18,6 +18,7 @@ import json
 import numpy as np
 
 from . import fabric as FA
+from . import guide_kind as GK
 from . import roles as RO
 from . import spec as S
 
@@ -140,30 +141,11 @@ def groups(spec, names):
     a piece without one goes by its placement's guide as before roles existed (arm -> sleeves, neck -> collar, the
     rest body) and by role 'top' (now the role 'trim') to the accessories laid on last."""
     pl = spec.get('placement', {})
-    sleeves = [n for n in names if pl.get(n, {}).get('guide', '').startswith('arm')]
+    arm_g = {k for k in spec.get('guides', {}) if GK.on_arm(spec, k)}
+    sleeves = [n for n in names if pl.get(n, {}).get('guide', '') in arm_g]
     collar = [n for n in names if pl.get(n, {}).get('guide') == 'neck']
     body = [n for n in names if n not in sleeves and n not in collar]
     return RO.groups(spec, names, (body, collar, sleeves))
-
-
-def drop_arms(spec):
-    """Arm-mask specs for the solver ([o, direction, radius, |x| beyond]), from the arm guides (mm)."""
-    # |x| beyond 1.4 x the torso's half width under the arm, and nothing above the armpit: the shoulder tops stay,
-    # or the body has nothing to hang on (with 1.04 x and no height limit the shirt sank into the shoulders, 125
-    # vertices inside; the experiment's jacket used 125 mm and a height limit)
-    out = []
-    body = spec.get('body', {})
-    half = float(body.get('torso_half_width_armpit', 120.0))
-    zmax = float(body.get('z_armpit', 1e9))
-    for k in ('arm_L', 'arm_R'):
-        g = spec.get('guides', {}).get(k)
-        if g is None:
-            continue
-        o = np.asarray(g['o'], float)
-        ez = np.asarray(g['R'], float)[2]
-        out.append([*np.round(o, 2).tolist(), *np.round(-ez, 4).tolist(), round(1.35 * g['r'], 1),
-                    round(1.4 * half, 1), round(zmax, 1)] + ([body['torso_profile']] if body.get('torso_profile') else []))
-    return out
 
 
 def fold_deg(spec, names):
@@ -350,8 +332,6 @@ def continue_stages(spec, names, pattern_path, crop, new=(), live=False):
     _with_seam_folds(base, spec, names)
     _with_terminal_field(base, spec, names)
     fz = frozen(spec, names)
-    if not any(pl.get('guide', '').startswith('arm') for pl in spec.get('placement', {}).values()):
-        base['drop_arms'] = drop_arms(spec)
     # a seam switched on since, or a piece added since (an accessory, the front closure: the usual way of sewing them
     # on by hand after the body has settled) starts apart: close it over the ordinary sewing ramp
     if live:
@@ -397,15 +377,13 @@ def stages(spec, names, rings, pattern_path, crop, kind=None):
     _with_terminal_field(base, spec, names)
     user_frozen = frozen(spec, names)
     out = []
+    # the arms are always in the collision body (user 2026-12-15: no run takes them out by itself; DECISIONS
+    # cloth-sim-arms-always-collide-2026-12-15)
     if kind == 'generic':
-        # no sleeves: the arms are not in the collision body. With them in, an A-pose avatar's forearms reach down
-        # beside the hips and the trousers ended with ~900 vertices inside the body even from the experiment's
-        # clean start (the experiment cropped the body to |x| < 200 mm, which also dropped the arms)
-        base['drop_arms'] = drop_arms(spec)
         first = rings or names
         if spec.get('tuck_first') and not rings and spec.get('tuck_pieces'):
             # TEST (opt-in, user + Fable r3 2026-10-09): a bodice whose back has pleats -- the other pieces sewn first
-            # (no gravity, arms out), then the pleats folded with the rest held and nothing sewn between pieces, then
+            # (no gravity), then the pleats folded with the rest held and nothing sewn between pieces, then
             # the pleated piece sewn to its partner (the yoke) only, with the rest held, then the other seams, then
             # gravity, then the closure (spec closures) and everything closed. Sewn elsewhere first, the side seams
             # pulled the back's top edge and the pleats collapsed into a tangle (user 2026-10-09)
@@ -528,7 +506,6 @@ def stages(spec, names, rings, pattern_path, crop, kind=None):
         bc = body + collar
         nts = bc + sleeves
         allp = nts + top
-        arms = drop_arms(spec)
 
         # spec['recipe_frames'] = 'full': the experiment's frame counts (twice these; the stitches shortened over 40
         # frames) -- to compare a stage with the approved run before trying the halved counts
@@ -562,8 +539,8 @@ def stages(spec, names, rings, pattern_path, crop, kind=None):
                         and a_ in names and b_ in names:
                     NB.append({"pieces": [a_, b_], "start": 40, "frames": 40})
             out += [
-                ("body, arms out (no gravity)",
-                 st(frames=70, gravity_z=0.0, active_pieces=body, drop_arms=arms, stitch_ramp_frames=20,
+                ("body (no gravity)",
+                 st(frames=70, gravity_z=0.0, active_pieces=body, stitch_ramp_frames=20,
                     stitch_delay=OPEN)),
                 ("body (gravity)", st(frames=75, active_pieces=body, init_from_pieces=body, stitch_ramp_frames=20,
                                       body_mu=1.0, stitch_delay=OPEN)),
@@ -613,8 +590,8 @@ def stages(spec, names, rings, pattern_path, crop, kind=None):
             ]
         else:
             out += [
-                ("body and collar, arms out (no gravity)",
-                 st(frames=70, gravity_z=0.0, active_pieces=bc, drop_arms=arms, stitch_ramp_frames=20,
+                ("body and collar (no gravity)",
+                 st(frames=70, gravity_z=0.0, active_pieces=bc, stitch_ramp_frames=20,
                     stitch_delay=OPEN + COL)),
                 ("body and collar (gravity)", st(frames=75, active_pieces=bc, init_from_pieces=bc, stitch_ramp_frames=20,
                                                  body_mu=1.0, stitch_delay=OPEN)),

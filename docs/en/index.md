@@ -1,5 +1,5 @@
 ---
-title: AC9 Cloth Sim Manual
+title: AC9 Cloth Sim Docs
 sidebar_position: 1
 slug: /
 ---
@@ -9,6 +9,8 @@ slug: /
 A Blender add-on for making garments while moving between 2D patterns and 3D clothes.
 Draw patterns, sew them together, dress an avatar, and check the silhouette and drape with a physics simulation.
 You can also start from existing patterns (BOM.xml, DXF) or a mesh with UV seams.
+
+See the [workflow](features/flow.md) for the steps from preparing a pattern to dressing the avatar.
 
 <!-- The owner will add the entry image or video -->
 

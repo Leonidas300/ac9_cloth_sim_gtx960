@@ -15,11 +15,11 @@ Save the project under another name as a **.blend** so the original remains sepa
 
 This is an actual project folder. **Sample.blend is the project file; AC9_ClothSim_jobs is a folder.** The lower part shows one run's numbered folder, containing playback files such as `drape.pc2`. You do not need to edit those files individually.
 
-The pattern, placement, settings and saved garment shape are stored in the .blend at the time you save. To keep frames as well, also keep the adjacent result folder. Before the project has been saved, results use temporary storage; choosing the project location first makes the backup destination clear.
+The pattern, placement, settings and saved garment shape are stored in the .blend at the time you save. To keep frames as well, also keep the adjacent result folder. Before the project has been saved, results use temporary storage; choosing the project location first helps you identify which folder to back up.
 
 ## Separate the last shape from recorded frames {#shape-and-frames}
 
-Keeping the last garment shape and playing back intermediate frames are different things. **Check that the garment's shape changes, not just the frame number.**
+Keeping the last shape does not guarantee playback. The frame number can change even without recorded frames. **Check whether the garment changes shape when you change frames.**
 
 | State | Changing the timeline frame |
 |---|---|
@@ -31,7 +31,7 @@ Keeping the last garment shape and playing back intermediate frames are differen
 | Last shape | A .blend saved with the shape; frames are optional (the default) |
 | Every frame from the start to the stop | Keep Simulate Frames on; recording stops at its limit |
 
-The current limit is **1,500 intermediate frames**. Calculation continues after it, and the last shape remains. A failed run keeps its frames even when the setting is off, so you can see where it broke. Timeline frames and solver steps are not necessarily one-to-one. Read the recorded range in Result; see [Run](features/run.md#recording-progress) for details and Phase Sim conditions.
+Timeline frames and solver steps are not necessarily one-to-one. Check the recorded range in Result. See [Keeping frames](features/run.md#recording-progress) for the recording limit and what happens if a run fails. For Phase Sim, see [Run](features/run.md).
 
 ## Where data is saved {#storage}
 
@@ -42,7 +42,7 @@ The current limit is **1,500 intermediate frames**. Calculation continues after 
 | Working data and prepared mesh | Simulation working directory | Calculation and preparing the next run |
 | A recovery copy before results reach the project folder | Temporary recovery storage | Holds results until copying finishes; not a project backup |
 
-Calculation writes to working storage and copies received results beside the project. An unsaved project has no adjacent destination yet. Resolve pending-copy or missing-destination messages before moving files. See the [folder example](#save-first).
+Calculation writes to working storage and copies results to `AC9_ClothSim_jobs` beside the saved .blend. An unsaved project has no destination yet. Before moving files, wait for copying to finish and resolve any missing destination message. See the [folder example](#save-first).
 
 ## What deleting frames or old runs changes {#cache}
 
@@ -67,7 +67,7 @@ Shared Python components such as Newton are not these caches. For removal, follo
 | Purpose | Take with you | Check |
 |---|---|---|
 | View the saved shape and continue | The .blend and externally referenced avatars, images and other assets | The destination needs a compatible add-on and calculation environment |
-| Play recorded frames too | Also the adjacent `AC9_ClothSim_jobs` | Keep the folder relationship and test actual playback |
+| Play recorded frames too | Also the adjacent `AC9_ClothSim_jobs` | Copy `AC9_ClothSim_jobs` beside the .blend and test playback on the destination PC |
 | Import the source again | Also the required BOM, FBX, DXF and other source files | Different from merely viewing an already imported pattern |
 
 Moving folders does not guarantee that every reference is repaired. Seeing the last shape alone does not prove the frames were copied successfully.

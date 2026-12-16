@@ -18,6 +18,7 @@ from . import pattern_view as PV
 from . import store
 from . import view_visibility as VV
 from .core import dart as DT
+from .core import refusal as RF
 from .core import draft as D
 from .core import spec as S
 
@@ -126,7 +127,7 @@ class AC9_OT_SimAddDart(bpy.types.Operator):
         memo = getattr(type(self), '_memo', None)
         if memo is not None and memo[0] == k:
             return memo[1]
-        length, cut = self.length * 1000.0, False
+        length, cut, first = self.length * 1000.0, False, None
         while True:
             sp = S.loads(S.dumps(spec))
             out, moved = DT.add_dart(sp, self.piece, self.edge, self.t, self.width * 1000.0, length,
@@ -134,8 +135,9 @@ class AC9_OT_SimAddDart(bpy.types.Operator):
             bad = D.problems(sp, list(out))
             if not bad:
                 break
+            first = first or (sp, list(out))
             if length * 0.85 < 5.0:
-                raise ValueError(bad[0])
+                RF.refuse_problems(*first)      # the dart as asked for, red, and where it goes wrong
             length, cut = length * 0.85, True
         r = (sp, list(out), out, moved, length if cut else None)
         type(self)._memo = (k, r)

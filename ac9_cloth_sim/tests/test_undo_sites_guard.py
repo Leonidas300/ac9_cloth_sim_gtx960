@@ -27,21 +27,27 @@ SWAP_ALLOWED = {'button_view.py': 2, 'dress.py': 2, 'measure_tool.py': 2, 'patte
                 'prepare_build.py': 1, 'shape_sync.py': 2, 'zipper_view.py': 1}
 # a datablock freed: bpy.data.<kind>.remove(...)
 FREE = re.compile(r"bpy\.data\.\w+\.(?:remove|batch_remove)\(")
-FREE_ALLOWED = {'button_view.py': 10, 'draft_tool.py': 2, 'dress.py': 5, 'export_retopo.py': 2, 'guide_edit.py': 3,
+FREE_ALLOWED = {'button_view.py': 10, 'draft_tool.py': 2, 'dress.py': 5, 'export_retopo.py': 2, 'guide_edit.py': 5,
                 'operators.py': 6, 'pattern_view.py': 6, 'piece_move.py': 4, 'place_seam.py': 3, 'placed_view.py': 24,
-                'prepare_build.py': 2, 'shape_sync.py': 4, 'work_screen.py': 2, 'zipper_view.py': 4}
+                'pin_paint.py': 3, 'prepare_build.py': 2, 'shape_sync.py': 4, 'work_screen.py': 2, 'zipper_view.py': 4}
+# pin_paint 3: the pin canvas (its object, mesh and collection) removed by the Paint Pin / Remove Pins buttons and at a Simulate's
+# press (remove_canvas); its timer and save/load handlers only read the paint and never free it.
 # shape_sync +1 swap: a canonically proven legacy record is published on a
 # private mesh inside refresh's operation backup; failure restores its old mesh
 # and record. +3 frees: failed private construction, failed legacy validation,
 # and the now-unowned old source. No draw/load repair or unowned mesh is freed.
 # Covered by material_topology_contract rollback/repeated-refusal tests and the
 # private native migration Undo/Redo inspection.
+# guide_edit +2: the Tool tab's guide operators (Remove Guide, Make a Pair, Shape, Lid) make the cylinders again from
+# the changed guides (guide_edit._change), inside those operators only; renaming (a field) renames them in place.
 # one of the add-on's operators called from Python with no undo step asked for (the second argument True)
 NESTED = re.compile(r"bpy\.ops\.ac9_cloth_sim\.(?!\w+\.poll\b)\w+\((?!\s*'(?:INVOKE|EXEC)_DEFAULT',\s*True\b)")
 # Pair's repeat action delegates to the shared Unpair operator. Both outer/inner
 # operators carry UNDO and return the same result; neither starts a timer writer.
 # test_pair_links_blender plus the isolated standard GUI history verify the boundary.
-NESTED_ALLOWED = {'draft_tool.py': 10, 'live_key.py': 1, 'measure_edit.py': 2, 'placement.py': 3, 'seam_edit_tool.py': 1,
+NESTED_ALLOWED = {'draft_tool.py': 10, 'live_key.py': 1, 'measure_edit.py': 2, 'placement.py': 3,
+                  'work_mode.py': 1,   # Done before an AC9 operation with UNDO: inside its step
+                  'seam_edit_tool.py': 1,
                   'shape_tool.py': 1, 'toolbar.py': 2}
 # an undo step written by hand: through undo_guard.push, so the guard knows memory is a step again
 PUSH = re.compile(r"bpy\.ops\.ed\.undo_push\(")

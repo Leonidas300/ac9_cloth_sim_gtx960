@@ -133,6 +133,19 @@ class TestOwnContext(unittest.TestCase):
         RESULT['known_clashes'] = bad
         self.assertEqual(bad, {})
 
+    def test_scene_fields_use_ctx(self):
+        """Fields put straight on Scene (guide_edit.PROPS) are not class annotations, so own_context() never saw them
+        and Blender's own words won (Depth)."""
+        from ac9_cloth_sim import guide_edit as GE
+        words = _words()
+        bad = []
+        for k in GE.PROPS:
+            prop = bpy.types.Scene.bl_rna.properties[k]
+            if prop.translation_context != I.CTX or (prop.name in words and _ui(prop.name, I.CTX) != words[prop.name]):
+                bad.append(f"{k}: {prop.translation_context} {_ui(prop.name, prop.translation_context)}")
+        RESULT['scene_fields'] = bad
+        self.assertEqual(bad, [])
+
     def test_tx_reads_ctx(self):
         self.assertEqual(I.tx("Setup"), JA.JA["Setup"])
 

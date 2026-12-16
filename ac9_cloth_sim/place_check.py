@@ -5,7 +5,7 @@ The operator delegates to diagnosis.py: an explicit snapshot of displayed placed
 and dressed surfaces, without preparing a garment. The older prepare-based run,
 mark, and summary helpers remain callable for existing inspection scripts.
 The shared intrusion rule matches the solver: depth >0.5 mm, reach 50 mm,
-excluding open-boundary faces and the appropriate arm faces.
+excluding open-boundary faces (the arms count as body, user 2026-12-15).
 """
 from . import messages as MSG
 import time
@@ -55,35 +55,27 @@ def targets(context, spec):
 
 def body(context, spec):
     """(BVH in metres, faces not judged per piece: skip(name) -> bool array or None): the body and the Collision
-    objects, as the run's start check sees them. Kept while their arrays are the same."""
+    objects, as the run's start check sees them. Kept while their arrays are the same. The faces not judged are the
+    open edges' alone, the same for every piece: the arms are body as the rest is (user 2026-12-15)."""
     from . import dress as D
     from . import placement as PL
-    from .core import recipe
-    from .solver import arm_mask
     props = context.scene.ac9_cloth_sim
     co, tri = PL.body_arrays(context, props.body)
-    co_b, tri_b = co, tri
     _cols, col_arr = D.collider_arrays(context, exclude=D.garment(spec))
     for c2, t2 in col_arr:
         tri = np.vstack([tri, t2 + len(co)])
         co = np.vstack([co, c2])
     if not len(tri) or not np.isfinite(co).all():
         return None, lambda n: None
-    key = (co.shape, tri.shape, hash(co.tobytes()), hash(tri.tobytes()), str(recipe.drop_arms(spec)))
+    key = (co.shape, tri.shape, hash(co.tobytes()), hash(tri.tobytes()))
     if _BODY['key'] != key:
         bvh = BVHTree.FromPolygons((co * 0.001).tolist(), tri.tolist(), all_triangles=True)
         # open edges by place, as the run's start check finds them (a body split along its UV seams: solver/mesh_weld.py)
-        openf = MW.open_faces(co, tri)
-        arm = np.zeros(len(tri), bool)
-        if len(tri_b) and spec.get('guides', {}).get('torso'):     # as prepare finds the arms
-            body_only = D._body_kept(co_b, tri_b)
-            arm[:len(body_only.T)] = arm_mask.arm_tris(co_b[body_only.T].mean(1), recipe.drop_arms(spec))
-        _BODY['key'], _BODY['val'] = key, (bvh, openf, openf | arm)
-    bvh, openf, open_arm = _BODY['val']
-    pl = spec.get('placement', {})
+        _BODY['key'], _BODY['val'] = key, (bvh, MW.open_faces(co, tri))
+    bvh, openf = _BODY['val']
 
     def skip(name):
-        return open_arm if D.arm_skip(pl.get(name), open_arm) is not None else openf
+        return openf
     return bvh, skip
 
 

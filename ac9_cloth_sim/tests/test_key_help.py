@@ -27,9 +27,6 @@ HINT_OF = {'MOVE_LEVEL_RING': 'MOVE_LEVEL'}             # a header hint of a too
 # (tool, token, where it is named): named in the header or the tooltip, missing from the Keys list (2026-12-01)
 KNOWN_GAPS = {
     ('DRAW_PIECE', 'Ctrl', 'tooltip'),
-    ('EDIT_BUTTONS', 'X', 'tooltip'),
-    ('EDIT_BUTTONS', 'right-click', 'tooltip'),
-    ('EDIT_BUTTONS', 'right-click', 'header'),
     ('MOVE_LEVEL', 'Shift', 'tooltip'),
     ('PLACE', 'Shift', 'tooltip'),
 }
@@ -47,12 +44,14 @@ def tokens(text):
 
 
 def keys_lists():
-    """{tool key: the text of its Keys list}"""
+    """{tool key: the text of its Keys list}, with the keys every tool shares (core/tool_policy.COMMON_KEYS, shown
+    once at the top of the Keys list)"""
     out = dict(_assigned(_tree('toolbar.py'), 'KEYS'))
     draft = _tree('draft_tool.py')
     for key, name in BOTH_PATTERN_TOOLS.items():
         out[key] = '  '.join(f'{a}: {b}' for a, b in _assigned(draft, name))
-    return out
+    common = '  '.join(f'{k}: {what}' for k, what, _, _ in _assigned(_tree('core/tool_policy.py'), 'COMMON_KEYS'))
+    return {k: f'{v}  {common}  right-click: the menu' for k, v in out.items()}
 
 
 def tooltips():

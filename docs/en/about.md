@@ -27,7 +27,9 @@ OpenFashion operates AC9 and develops AC9 Cloth Sim.
 
 ## Contact {#contact}
 
-For bug reports and inquiries about tools published by AC9:  
+Please post bug reports and requests in [GitHub Issues](https://github.com/openfashion-labs/ac9_cloth_sim/issues). The answer helps others with the same problem, and the issue tells you when a fixed version is out. What to include is in [Troubleshooting → Reporting a problem](troubleshooting.md#report) (posting an issue needs a free GitHub account). For questions about using it, see [Troubleshooting](troubleshooting.md) and [asking an AI](before-start.md#ask-ai).
+
+Other inquiries:  
 [cg-tech@omnisinc.co](mailto:cg-tech@omnisinc.co)
 
 ## Official Social Media {#community}

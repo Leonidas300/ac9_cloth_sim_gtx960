@@ -408,7 +408,13 @@ class AC9_OT_SimButtonFasten(bpy.types.Operator):
     @classmethod
     def poll(cls, context):
         spec = store.get(context)[0]
-        return spec is not None and bool(spec.get('buttons'))
+        if spec is None:
+            cls.poll_message_set(tx("No pattern yet: Import BOM, or draw a piece"))
+            return False
+        if not spec.get('buttons'):
+            cls.poll_message_set(tx("No buttons yet: Pattern > Fasteners (Add Button, Line Up, From BOM)."))
+            return False
+        return True
 
     def execute(self, context):
         spec = store.get(context)[0]
@@ -436,7 +442,13 @@ class AC9_OT_SimButtonRemove(bpy.types.Operator):
     @classmethod
     def poll(cls, context):
         spec = store.get(context)[0]
-        return spec is not None and bool(spec.get('buttons'))
+        if spec is None:
+            cls.poll_message_set(tx("No pattern yet: Import BOM, or draw a piece"))
+            return False
+        if not spec.get('buttons'):
+            cls.poll_message_set(tx("No buttons yet: Pattern > Fasteners (Add Button, Line Up, From BOM)."))
+            return False
+        return True
 
     def execute(self, context):
         spec = store.get(context)[0]
@@ -493,8 +505,17 @@ class AC9_OT_SimButtonNoHole(bpy.types.Operator):
     @classmethod
     def poll(cls, context):
         spec = store.get(context)[0]
-        b = _find(spec, active_id(context, spec)) if spec else None
-        return b is not None and b.get('hole') is not None
+        if spec is None:
+            cls.poll_message_set(tx("No pattern yet: Import BOM, or draw a piece"))
+            return False
+        b = _find(spec, active_id(context, spec))
+        if b is None:
+            cls.poll_message_set(tx("Select a button first"))
+            return False
+        if b.get('hole') is None:
+            cls.poll_message_set(tx("This button has no hole"))
+            return False
+        return True
 
     def execute(self, context):
         sp = S.loads(S.dumps(store.get(context)[0]))
@@ -591,7 +612,13 @@ class AC9_OT_SimButtonSetStyle(bpy.types.Operator):
     @classmethod
     def poll(cls, context):
         spec = store.get(context)[0]
-        return spec is not None and bool(spec.get('buttons'))
+        if spec is None:
+            cls.poll_message_set(tx("No pattern yet: Import BOM, or draw a piece"))
+            return False
+        if not spec.get('buttons'):
+            cls.poll_message_set(tx("No buttons yet: Pattern > Fasteners (Add Button, Line Up, From BOM)."))
+            return False
+        return True
 
     def execute(self, context):
         spec = store.get(context)[0]

@@ -1,0 +1,8 @@
+{
+  "_comment": "One table for the languages of the manual site and the add-on's manual links. A language is listed here only when every page of docs/<site>/ is translated (no English fallback pages). site: the URL segment and Docusaurus locale. blender: Blender locales that open this language (exact match first, then prefix). browser: navigator.languages prefixes for the site's language hint.",
+  "default": "en",
+  "languages": [
+    {"site": "en", "htmlLang": "en", "label": "English", "blender": ["en_US", "en_GB", "en"], "browser": ["en"]},
+    {"site": "ja", "htmlLang": "ja", "label": "日本語", "blender": ["ja_JP", "ja"], "browser": ["ja"]}
+  ]
+}

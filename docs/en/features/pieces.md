@@ -63,8 +63,8 @@ Layer does not apply near seams joining different layers, where ordinary contact
 
 ## Layer separate garments {#layering}
 
-The complete layering workflow and resulting garment quality are still awaiting hands-on verification. Distinguish using another garment's simulated result from registering an ordinary mesh in the earlier section.
+The complete layering workflow and resulting garment quality have not been tested. Distinguish using another garment's simulated shape from registering a mesh as collision in the earlier section.
 
 **Running another garment drops the earlier garment's intermediate frames and retains only its last shape.** Check [backups](../saving.md#backup) first if you need those records.
 
-The intended order is to switch Garment from the inner to the outer garment and simulate the outer one. Only the current garment moves. Other garments with results become immovable obstacles in their last shape; their Off pieces are excluded. The Result field reports `Frames: dropped (shape kept)` when intermediate records are dropped.
+The intended order is to switch Garment from the inner to the outer garment and simulate the outer one. Only the current garment moves. Other garments with results act as stationary collision objects in their last shape; their Off pieces are excluded. The Result field reports `Frames: dropped (shape kept)` when intermediate records are dropped.

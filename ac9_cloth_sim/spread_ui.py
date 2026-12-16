@@ -15,6 +15,7 @@ from .core import draft as D
 from .core import spec as S
 from .core import cut as CUT
 from .core import spread as SP
+from .core import refusal as RF
 
 
 class AC9_OT_SimSpread(bpy.types.Operator):
@@ -42,7 +43,11 @@ class AC9_OT_SimSpread(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        return store.get(context)[0] is not None
+        spec = store.get(context)[0]
+        if spec is None:
+            cls.poll_message_set(tx("No pattern yet: Import BOM, or draw a piece"))
+            return False
+        return True
 
     def invoke(self, context, event):
         # a named line (the right-click menu, the Tool tab's Actions) needs no cursor: the Tool tab is in the
@@ -88,9 +93,7 @@ class AC9_OT_SimSpread(bpy.types.Operator):
         """(the spread copy, pieces changed, what spread returned); a ValueError when it may not open so."""
         sp = S.loads(S.dumps(spec))
         out = SP.spread(sp, self.piece, self.line, self.amount * 1000.0, self.mode, self.hinge, self.side)
-        bad = D.problems(sp, list(out))
-        if bad:
-            raise ValueError(rpt("Not spread: ") + bad[0])
+        RF.refuse_problems(sp, list(out), rpt("Not spread: "))
         return sp, list(out), out
 
     def cancel(self,context):
@@ -128,7 +131,11 @@ class AC9_OT_SimCutLine(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        return store.get(context)[0] is not None
+        spec = store.get(context)[0]
+        if spec is None:
+            cls.poll_message_set(tx("No pattern yet: Import BOM, or draw a piece"))
+            return False
+        return True
 
     def invoke(self, context, event):
         # a named line (the right-click menu, the Tool tab's Actions) needs no cursor: the Tool tab is in the
@@ -171,7 +178,7 @@ class AC9_OT_SimCutLine(bpy.types.Operator):
             self.report({'WARNING'}, MSG.message("Not cut: ") + bad[0])
             return {'CANCELLED'}
         ident = (np.eye(2), np.zeros(2))                  # nothing moved: each half hangs where it was
-        msg = T.commit(context, sp, names, old_spec=old, rigid={n: ident for n in names}, sources=sources)
+        msg = T.commit(context, sp, names, old_spec=old, rigid={n: ident for n in names}, sources=sources, now=True)
         from . import dress as DR
         g = DR.garment(sp)
         rs = set(DR.reset_pieces(g)) if DR.has_result(g) else set()

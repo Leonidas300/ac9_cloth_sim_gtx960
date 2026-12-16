@@ -21,6 +21,7 @@ from . import placed_view as PLV
 from . import store
 from . import view_visibility as VV
 from .core import body_axes as BA
+from .core import guide_kind as GK
 from .core import overlay_policy as OP
 from .core import seam_edit as SE
 from .core import seam_path as SPATH
@@ -74,6 +75,10 @@ LIFT_MM = 5.0        # 3D seam lines drawn this much towards the eye, so the clo
 
 FLAG = (1.0, 0.55, 0.1, 1.0)
 ACTIVE = (1.0, 1.0, 1.0, 1.0)
+# Edit Guides: the cylinders blue, the picked one orange (the tools' selected color), its mirror partner light orange
+GUIDE_EDIT = (0.45, 0.75, 1.0, 0.9)
+GUIDE_PICKED = (1.0, 0.55, 0.1, 1.0)        # core/tool_policy.SELECTED_COLOR
+GUIDE_FOLLOW = (1.0, 0.78, 0.55, 0.95)
 OFF = (0.5, 0.5, 0.5, 0.6)          # a seam turned off (as on the pattern)
 
 
@@ -161,6 +166,8 @@ def laid_mm(spec, pl, Q, r=None, B=None):
     g = spec.get('guides', {}).get(pl['guide'])
     if g is None:
         return None
+    if S.inside(pl):
+        r = max(float(g['r']) - S.INSIDE_GAP, 1.0)       # as Dress starts it (dress.py)
     wrp, rows = None, None
     if not BA.is_wrapped_plain(pl):              # Wrap is kept on open pieces only (placement.set_ends)
         wrp = BA.wrap_of(pl)
@@ -233,17 +240,211 @@ def wrapped_fill(spec, outlines, name, radii=None):
     return laid_mm(spec, pl, V[T.ravel()], r) * PV.MM
 
 
-def guide_lines(g, n=48):
-    """World (m) line segments drawing a guide: rings at both ends and the middle, and 8 lines along it."""
+# the four lines a placement snaps to (theta in the guide's own frame, user 2026-12-10): 90 / -90 (the center front /
+# back of an upright guide, the top / underside of an arm's) in one color, 0 / 180 (the sides) in another
+SNAP_THETAS = (90.0, -90.0, 0.0, 180.0)
+GUIDE_RING = (0.7, 0.8, 1.0, 0.35)
+GUIDE_DIAG = (0.7, 0.8, 1.0, 0.15)
+GUIDE_FB = (1.0, 0.6, 0.25, 0.85)
+GUIDE_SIDE = (0.35, 0.9, 0.6, 0.75)
+
+
+def guide_parts(g, n=48):
+    """World (m) line segments of a guide: (rings at both ends and the middle with the 4 lines between the snap lines,
+    the lines at 90 / -90, the lines at 0 / 180). A box: its edges, no lines to snap to (it is not wrapped round)."""
+    from .core import guide_shape as GS
+    if GS.is_box(g):
+        return [p * PV.MM for p in GS.outline(g)], [], [], []
     th = np.linspace(0, 360, n + 1)
     segs = []
     for h in (g['h0'], 0.5 * (g['h0'] + g['h1']), g['h1']):
         P = np.array([BA.point(g, t, h) for t in th]) * PV.MM
         segs += [p for u, v in zip(P[:-1], P[1:]) for p in (u, v)]
-    for t in range(0, 360, 45):
-        segs += [BA.point(g, t, g['h0']) * PV.MM, BA.point(g, t, g['h1']) * PV.MM]
-    return segs
+    line = lambda t: [BA.point(g, t, g['h0']) * PV.MM, BA.point(g, t, g['h1']) * PV.MM]
+    diag = [p for t in (45, 135, 225, 315) for p in line(t)]
+    return segs, diag, line(90) + line(-90), line(0) + line(180)
 
+
+def guide_lines(g, n=48, name='', floor=True):
+    """World (m) line segments drawing a guide: rings at both ends and the middle, and 8 lines along it (a box: its
+    edges); its floor too, when it has one and floor is on."""
+    r, d, fb, sd = guide_parts(g, n)
+    return r + d + fb + sd + (floor_lines(name, g) if floor else [])
+
+
+GUIDE_FLOOR = (0.35, 1.0, 0.45, 0.9)     # a guide's bottom, which way is up (user 2026-12-11: its own color)
+
+
+def floor_lines(name, g):
+    """World (m) segments of a guide's floor (core/guide_shape.floor_lines)."""
+    from .core import guide_shape as GS
+    return [p * PV.MM for p in GS.floor_lines(name, g)]
+
+
+
+def guide_normals(name, g, n=48):
+    """The outward normals of the faces beside each segment of guide_parts + floor_lines, in the same order:
+    (k segments, 2, 3). A segment between two faces (a box's edge, a closed end's ring) has both; one on a face has
+    its normal twice. For hiding the lines on the far side (user 2026-12-11: the guides seen through, a tangle)."""
+    from .core import guide_shape as GS
+    R = np.asarray(g['R'], float)
+    ex, ey, ez = R
+    closed = GS.has_floor(name, g)
+    out = []
+    if GS.is_box(g):
+        walls = (ey, -ex, -ey, ex)                      # beside the edges between outline's corners 0-1, 1-2, 2-3, 3-0
+        out += [(ez, w) for w in walls]                 # the top's edges
+        for sx, sy in ((1, 1), (-1, 1), (-1, -1), (1, -1)):
+            out.append((sx * ex, sy * ey))              # the upright edges
+        out += [(-ez, w) for w in walls] + [(-ez, -ez)] * 2      # the bottom's edges and cross
+        return np.array(out, float)
+    th = np.linspace(0, 360, n + 1)
+    mid = np.radians(0.5 * (th[:-1] + th[1:]))
+    radial = lambda a: np.cos(a) * ex + np.sin(a) * ey
+    for cap in ((-ez) if closed else None, None, ez if closed else None):
+        for a in mid:
+            out.append((radial(a), radial(a) if cap is None else cap))
+    for t in (45, 135, 225, 315, 90, -90, 0, 180):
+        a = np.radians(t)
+        out.append((radial(a), radial(a)))
+    if closed:
+        out += [(-ez, -ez)] * 4                         # the bottom's cross (floor_lines)
+    return np.array(out, float)
+
+
+GUIDE_OUTLINE = (0.7, 0.8, 1.0, 0.7)   # a cylinder's outline, where its wall turns away (user 2026-12-11)
+
+
+def cylinder_lines(name, g, eye, persp, inside, cols):
+    """A cylinder's lines for one view (world m segments, colors): the rings' arcs, the lines along it and its outline
+    (the two lines where the wall turns away) on the side seen -- the near side, or with Inside the far side -- ending
+    exactly at the outline (Fable 2026-12-11 B-3: the far side hidden left no outline, user 2026-12-11). A closed end
+    turned to the eye (Inside: away) is drawn whole, with its floor's cross. cols: ring, diag, fb, sd, floor,
+    outline. eye in m (an orthographic view: its backward axis)."""
+    from .core import guide_shape as GS
+    e = np.asarray(eye, float) * (1000.0 if persp else 1.0)
+    rng = GS.visible_range(g, e, persp)
+    spans = GS.angle_spans(rng, inside)
+    R = np.asarray(g['R'], float)
+    o, ez = np.asarray(g['o'], float), R[2]
+    h0, h1 = float(g['h0']), float(g['h1'])
+    closed = GS.has_floor(name, g)
+
+    def cap_on(h, n):
+        v = (e - (o + h * ez)) if persp else e
+        return (float(np.dot(n, v)) > 0) != bool(inside)
+    P, C = [], []
+
+    def arc(h, a, b, c):
+        k = max(1, int(np.ceil((b - a) / 7.5)))
+        Q = np.array([BA.point(g, t, h) for t in np.linspace(a, b, k + 1)]) * PV.MM
+        for u, v in zip(Q[:-1], Q[1:]):
+            P.extend((u, v))
+            C.extend((c, c))
+
+    def line(t, c):
+        P.extend((BA.point(g, t, h0) * PV.MM, BA.point(g, t, h1) * PV.MM))
+        C.extend((c, c))
+    for h, n in ((h0, -ez), (0.5 * (h0 + h1), None), (h1, ez)):
+        if closed and n is not None and cap_on(h, n):
+            arc(h, 0.0, 360.0, cols['ring'])
+        else:
+            for a, b in spans:
+                arc(h, a, b, cols['ring'])
+    for ts, c in (((45, 135, 225, 315), cols['diag']), ((90, -90), cols['fb']), ((0, 180), cols['sd'])):
+        for t in ts:
+            if GS.in_spans(t, spans):
+                line(t, c)
+    if isinstance(rng, tuple):
+        for t in (rng[0] - rng[1], rng[0] + rng[1]):
+            line(t, cols['outline'])
+    if closed and cap_on(h0, -ez):
+        fl = floor_lines(name, g)
+        P.extend(fl)
+        C.extend([cols['floor']] * len(fl))
+    return P, C
+
+
+def view_guide_lines(items, eye, persp, inside):
+    """Every guide's lines for one view: [(name, g, cols)] -> (points, colors) (world m segments). A cylinder:
+    cylinder_lines; a box: its edges beside a face turned to the eye (facing)."""
+    from .core import guide_shape as GS
+    P, C = [], []
+    for name, g, cols in items:
+        if GS.is_box(g):
+            L = guide_lines(g, floor=False) + floor_lines(name, g)
+            Cc = [cols['ring']] * (len(L) - len(floor_lines(name, g))) + [cols['floor']] * len(floor_lines(name, g))
+            if eye is not None:
+                keep = facing(L, guide_normals(name, g), eye, persp, inside)
+                idx = np.repeat(np.flatnonzero(keep) * 2, 2) + np.tile([0, 1], int(keep.sum()))
+                L, Cc = [L[i] for i in idx], [Cc[i] for i in idx]
+            P += L
+            C += Cc
+        elif eye is None:
+            r, d, fb, sd = guide_parts(g)
+            fl = floor_lines(name, g)
+            P += r + d + fb + sd + fl
+            C += ([cols['ring']] * len(r) + [cols['diag']] * len(d) + [cols['fb']] * len(fb) + [cols['sd']] * len(sd)
+                  + [cols['floor']] * len(fl))
+        else:
+            p, c = cylinder_lines(name, g, eye, persp, inside, cols)
+            P += p
+            C += c
+    return P, C
+
+
+GUIDE_COLS = dict(ring=GUIDE_RING, diag=GUIDE_DIAG, fb=GUIDE_FB, sd=GUIDE_SIDE, floor=GUIDE_FLOOR, outline=GUIDE_OUTLINE)
+
+
+def facing(P, N, eye, persp, inside=False):
+    """Of the segments P (2k points, m) with the normals N (guide_normals): which to draw. Outside: those beside a
+    face turned to the eye (a perspective eye's position, an orthographic view's backward axis); inside (3D Placement's
+    Inside): those beside a face turned away, the far side seen from within."""
+    P = np.reshape(np.asarray(P, float), (-1, 2, 3))
+    m = P.mean(1) * 1000.0
+    v = (np.asarray(eye, float) * 1000.0 - m) if persp else np.broadcast_to(np.asarray(eye, float), m.shape)
+    dots = np.einsum('kjc,kc->kj', N, v)
+    return (dots < 0).any(1) if inside else (dots > 0).any(1)
+
+
+def view_eye(context):
+    """(eye, persp) of the view drawn now, for facing: a perspective camera's position (m), else its backward axis."""
+    rv = context.region_data
+    if rv is None:
+        return None
+    Mi = rv.view_matrix.inverted()
+    if rv.is_perspective:
+        return np.array(Mi.translation), True
+    return np.array(Mi.col[2].xyz), False
+
+
+def place_inside_now(context):
+    """3D Placement with Inside on: the guides' far side is drawn instead of the near one."""
+    from . import toolbar as TB
+    return bool(context.scene.ac9_cloth_sim.place_inside) and TB.active_tool(context) == 'ac9_cloth_sim.place_tool'
+
+
+_gview = {}       # region pointer -> the guides' lines on the side seen in that view
+
+
+def _guides_facing(context, sh, g):
+    """The guides' lines (g['gitems']) on the side seen, as a batch made per view (view_guide_lines; one per 3D view,
+    Fable 2026-12-11 A-11: two views made each other's again on every draw)."""
+    ev = view_eye(context)
+    inside = place_inside_now(context)
+    key = (g['key'], None if ev is None else (tuple(np.round(ev[0], 4)), ev[1]), inside)
+    slot = _gview.setdefault(_region_key(context), {'key': None})
+    if slot['key'] != key:
+        P, C = view_guide_lines(g['gitems'], None if ev is None else ev[0], bool(ev and ev[1]), inside)
+        slot.update(key=key, batch=batch_for_shader(sh, 'LINES', {'pos': P, 'color': C}) if P else None)
+    return slot['batch']
+
+
+def _region_key(context):
+    r = getattr(context, 'region', None)
+    if len(_gview) > 16:
+        _gview.clear()
+    return r.as_pointer() if r is not None else 0
 
 
 _gedit = {'key': None}       # Edit Guides: the guide lines drawn from the objects
@@ -1415,10 +1616,12 @@ def _build(context, spec, outlines):
             join, alab = [], []
     # the guides' named points are not drawn (user 2026-10-15: they were spread along the arms and legs by fixed
     # fractions, not from the body, and nothing snaps to them any more; the measures still read their heights)
-    guides = []
-    if props.show_guides and guides_visible:
-        for g in spec.get('guides', {}).values():
-            guides += guide_lines(g)
+    gitems = []
+    if props.show_guides:
+        # a guide added at the 3D cursor is not the body's (core/guide_kind.attached): drawn in the 3D view with no body
+        for k, g in spec.get('guides', {}).items():
+            if guides_visible if GK.attached(k, g) else world_visible:
+                gitems.append((k, g, GUIDE_COLS))
     placed, pcol, pnew, pncol, fills = [], [], [], [], {}
     rad = wrap_radii(spec, outlines)
     for i, pc in enumerate(spec['pieces']):
@@ -1457,7 +1660,7 @@ def _build(context, spec, outlines):
         labels.append((world([B.mean(0)])[0], pc.get('label') or pc['name'], pc['name'] in enabled,
                        pc['name'] in hid))
     _geo.update(key=key, pos=pos, col=col, apos=apos, acol=acol, join=join, labels=labels, alab=alab, checks=checks,
-                guides=guides, placed=placed, pcol=pcol, pnew=pnew, pncol=pncol, enabled=enabled, k3=None,
+                gitems=gitems, placed=placed, pcol=pcol, pnew=pnew, pncol=pncol, enabled=enabled, k3=None,
                 center=center, fills=fills, p3=(), p3c=(), p3id=(), world_names=world_names)
     return _placed3d(context, spec, outlines) if world_visible else _geo
 
@@ -1620,25 +1823,25 @@ def _draw_hidden_px(context):
     text_band.draw(fid, items)
 
 
+def _gone_problem(context):
+    """The deleted pieces at the top center (say.problem): the pattern view only (a pattern problem)."""
+    from .i18n import tx
+    gone = _gone(context)
+    if not gone:
+        return None
+    # how to delete one (user 2026-11-12), in two lines (user 2026-12-10: six lines were too many)
+    return [tx("{0} piece object(s) deleted: restore them in the AC9 Run panel or the sidebar", len(gone)),
+            tx("Delete pieces with X in an AC9 tool (X in Blender's own tools deletes only the object)")]
+
+
 def _draw_gone_px(context):
+    """The deleted pieces' names on the pieces themselves (the banner is _gone_problem)."""
     from .i18n import tx
     gone = _gone(context)
     if not gone:
         return
     region, rv3d = context.region, context.region_data
     fid = 0
-    blf.size(fid, 14)
-    lines = [tx("{0} piece object(s) deleted", len(gone)), tx("Restore: the AC9 Run panel or the sidebar"),
-             tx("Delete pieces with X in an AC9 tool"), tx("(Transform Pattern, Edit Pattern, ...)"), tx("X in Select Box, Move, ... deletes"), tx("only the object")]      # how to delete one (user 2026-11-12)
-    for i, txt in enumerate(lines):                  # a banner at the top middle (the left has the toolbar and the view's name)
-        w, _ = blf.dimensions(fid, txt)
-        x, y = (region.width - w) / 2, region.height - 100 - i * 20
-        blf.color(fid, 0.0, 0.0, 0.0, 0.9)
-        blf.position(fid, x + 1, y - 1, 0)
-        blf.draw(fid, txt)
-        blf.color(fid, *GONE)
-        blf.position(fid, x, y, 0)
-        blf.draw(fid, txt)
     blf.size(fid, 13)
     for nm, W in gone:                               # on the piece itself
         c = sum(W[:-1], Vector()) / (len(W) - 1)
@@ -1655,29 +1858,18 @@ def _draw_gone_px(context):
         blf.draw(fid, txt)
 
 
-def _draw_frames_px(context):
-    """A banner while the garment is in Sculpt / Edit Mode with its frames playing: the hand edits do not show
-    (REVIEW_fable_edit_frame_ux_2026-11-02 B: told, the frames not switched off by itself)."""
+def _frames_problem(context):
+    """At the top center (say.problem) while the garment is in Sculpt / Edit Mode with its frames playing: edits made
+    there do not show (REVIEW_fable_edit_frame_ux_2026-11-02 B: told, the frames not switched off by itself). Every
+    3D view (a garment problem, the garment may show in either)."""
     from . import dress as D
     from .i18n import tx
     if not D.frames_hide_edits(context):
-        return
-    region = context.region
-    fid = 0
-    blf.size(fid, 14)
+        return None
     # both ways out (user 2026-11-29, REVIEW_fable_sim_frames_settings 2): fix the frame shown, or drop the frames
-    lines = [tx("Frames are playing: hand edits will not show"),
-             tx("Press {0} first (Ctrl+Z plays them again)", tx(D.FIX_FRAME_NAME)),
-             tx("or {0} if the frames are not needed", tx(D.DELETE_FRAMES_NAME))]
-    for i, txt in enumerate(lines):
-        w, _ = blf.dimensions(fid, txt)
-        x, y = (region.width - w) / 2, region.height - 140 - i * 20
-        blf.color(fid, 0.0, 0.0, 0.0, 0.9)
-        blf.position(fid, x + 1, y - 1, 0)
-        blf.draw(fid, txt)
-        blf.color(fid, *GONE)
-        blf.position(fid, x, y, 0)
-        blf.draw(fid, txt)
+    return [tx("Frames are playing: edits in Sculpt / Edit Mode will not show"),
+            tx("Press {0} first (Ctrl+Z plays them again), or {1} if the frames are not needed",
+               tx(D.FIX_FRAME_NAME), tx(D.DELETE_FRAMES_NAME))]
 
 
 def _tool_tab_seam(context):
@@ -1732,18 +1924,47 @@ def _draw_view():
     if world_visible and GE.editing() and shows(props, 'show_guides'):
         # Edit Guides: drawn from the objects as they are moved, brighter
         owners = {n: ob for n, ob in GE.objects().items() if VV.object_decoration_allowed(context, ob)}
-        key = tuple((n, tuple(map(tuple, ob.matrix_world)), ob.get('ac9_g0')) for n, ob in sorted(owners.items()))
+        picked = set(GE.picked())
+        key = (tuple((n, tuple(map(tuple, ob.matrix_world)), ob.get('ac9_g0')) for n, ob in sorted(owners.items())),
+               tuple(sorted(picked)), bool(props.guide_mirror))
         if _gedit['key'] != key:
             lv = GE.live()
-            L = [q for name, gg in lv.items() if name in owners for q in guide_lines(gg)]
-            _gedit.update(key=key, lines=batch_for_shader(sh, 'LINES', {'pos': L, 'color': [(0.45, 0.75, 1.0, 0.9)] * len(L)})
-                          if L else None)
-        if _gedit['lines'] is not None:
+            from .core import guide_kind as GK
+            # the picked cylinder orange, its partner that follows it as its mirror light orange (user 2026-12-11:
+            # which one is picked was lost among the same blue lines), the rest blue
+            follow = {GK.partner(lv, n) for n in picked} if props.guide_mirror else set()
+            Lp, Cp, items = [], [], []
+            for name, gg in lv.items():
+                if name not in owners:
+                    continue
+                q = guide_lines(gg, floor=False)
+                fl = floor_lines(name, gg)          # the bottom keeps its own color: which way is up
+                if name in picked:                  # drawn whole: the shape being moved (user 2026-12-11)
+                    Lp += q + fl
+                    Cp += [GUIDE_PICKED] * len(q) + [GUIDE_FLOOR] * len(fl)
+                else:
+                    c = GUIDE_FOLLOW if name in follow else GUIDE_EDIT
+                    items.append((name, gg, dict(ring=c, diag=c, fb=c, sd=c, outline=c, floor=GUIDE_FLOOR)))
+            _gedit.update(items=items, views={})
+            _gedit.update(key=key, picked=batch_for_shader(sh, 'LINES', {'pos': Lp, 'color': Cp}) if Lp else None)
+        ev = view_eye(context)
+        vkey = (None if ev is None else (tuple(np.round(ev[0], 4)), ev[1]), place_inside_now(context))
+        views = _gedit['views']
+        rk = _region_key(context)
+        if views.get(rk, (None,))[0] != vkey:
+            L, C = view_guide_lines(_gedit['items'], None if ev is None else ev[0], bool(ev and ev[1]), vkey[1])
+            views[rk] = (vkey, batch_for_shader(sh, 'LINES', {'pos': L, 'color': C}) if L else None)
+        if views[rk][1] is not None:
             sh.uniform_float('lineWidth', 2.0)
-            _gedit['lines'].draw(sh)
-    elif g['guides'] and shows(props, 'show_guides'):
+            views[rk][1].draw(sh)
+        if _gedit.get('picked') is not None:
+            sh.uniform_float('lineWidth', 3.5)
+            _gedit['picked'].draw(sh)
+    elif g.get('gitems') and shows(props, 'show_guides'):
         sh.uniform_float('lineWidth', 1.0)
-        _batch(g, 'guides', sh, g['guides'], [(0.7, 0.8, 1.0, 0.35)] * len(g['guides'])).draw(sh)
+        b = _guides_facing(context, sh, g)
+        if b is not None:
+            b.draw(sh)
     # the garment's result also carries the internal lines (drawn with the seams off too)
     gs = garment_seams(context, spec) if world_visible else None
     if g.get('fills') and seams:
@@ -1845,7 +2066,6 @@ def _draw_px():
     if props is not None:
         _draw_gone_px(context)
         _draw_hidden_px(context)
-        _draw_frames_px(context)
     from . import toolbar as TB
     flat_seams = TB.pattern_seams(context) if props is not None else False
     if not (flat_seams or shows(props, 'show_lengths') or shows(props, 'show_names') or shows(props, 'show_overlay')):
@@ -1956,6 +2176,9 @@ def invalidate():
 
 
 def register():
+    from . import say
+    say.problem('pieces deleted', _gone_problem)
+    say.problem('frames playing', _frames_problem)
     handlers = bpy.app.handlers.depsgraph_update_post
     for old in [f for f in handlers if getattr(f, '__module__', '') == __name__]:
         handlers.remove(old)

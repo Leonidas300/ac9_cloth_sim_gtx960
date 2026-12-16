@@ -39,6 +39,12 @@ function checkApproval(source, japanese, approved) {
   }
 }
 
+// Only the newest version's section is checked against today's catalog: an older section names the screen as it was
+// when that version was published, and a name renamed since (in the catalog no longer) is not an error there.
+function newestSection(japanese) {
+  return japanese.split(/(?=^## )/m).find(s => /^## \[?\d+\.\d+\.\d+/.test(s)) || '';
+}
+
 function checkTerms(text, catalog) {
   const names = new Set(['自己接触', '物理エンジン']);
   for (const line of catalog.split('\n').filter(s => s.startsWith('|'))) {
@@ -67,11 +73,11 @@ function generateChangelogPages(root) {
   if (!Array.isArray(remaining)) throw new Error('Missing changelog approval state');
   checkApproval(source, japanese, !remaining.includes('changelog_owner_approval'));
   checkVersions(english, japanese);
-  checkTerms(japanese, fs.readFileSync(path.join(root, 'docs/ui_text_catalog.md'), 'utf8'));
+  checkTerms(newestSection(japanese), fs.readFileSync(path.join(root, 'docs/ui_text_catalog.md'), 'utf8'));
   const page = '---\ntitle: Changelog\nsidebar_position: 9\n---\n\n# Changelog\n\n'
     + (english || 'Changes in published releases are listed here.') + '\n';
   fs.writeFileSync(path.join(root, 'docs/en/changelog.md'), page);
   return {versions: versions(english)};
 }
 
-module.exports = {EMPTY_JA, versions, releaseBody, checkVersions, checkTerms, checkApproval, generateChangelogPages};
+module.exports = {newestSection, EMPTY_JA, versions, releaseBody, checkVersions, checkTerms, checkApproval, generateChangelogPages};

@@ -40,6 +40,7 @@ KINDS = {
     'enum': '選択肢', 'tx': '画面の文', 'rpt': '報告', 'report': '報告', 'message': '報告',
     'message-error': '報告', 'ContractError': '報告', 'MessageError': '報告',
     'poll_message_set': '押せない理由', 'header_text_set': 'ヘッダーの案内', 'status_text_set': 'ステータスの案内',
+    'next_step': '次の一手', 'caution': 'できたが注意あり',
     'label text=': '画面の文', 'operator text=': 'ボタン名', 'prop text=': '項目名', 'menu text=': 'ボタン名',
     'popover text=': 'ボタン名', 'operator_menu_enum text=': 'ボタン名', 'description=': 'ツールチップ', '+': '画面の文（つなぎ）',
     'panel': 'パネル名', 'operator': 'ボタン名', 'tool': 'ツール名', 'tooltip': 'ツールチップ',
@@ -65,6 +66,8 @@ HEAD = """# 画面の文の管理表（自動で作る）
 - **機能**は文が書かれているファイル、**使う場所**はクラス・プロパティ・ファイル。
 - 表の外（この表に載らない文）: 状態で変わるツールチップ（`description()` の戻り値）のうち見本の状態で通らない分岐、
   Blender 自身の文、実行ログ（`log()`）と問題の記録（`mark()`、英語のまま）、ソルバーの別プロセスの文。
+- **押せない理由**（種類）: ボタンがグレーのとき、ツールチップの下に Blender が「無効: 〈理由〉」と足して出す文（`poll_message_set`）。
+  「無効:」は Blender 自身の文で表の外。どのボタンが理由を出す／出さないかは末尾の「部品の一覧」の列「押せない理由」。
 
 """
 
@@ -228,6 +231,21 @@ class Catalog:
                     '印', '確認日')
     PART_KINDS = {'panel': 'パネル', 'menu': 'メニュー', 'tool': 'ツール', 'operator': 'ボタン'}
 
+    NO_POLL, SILENT, INTERNAL = 'poll なし', 'poll あり・理由なし', '［内部用］'
+
+    def _reason(self, p, pair):
+        """The 押せない理由 cell of a part: only a button or tool can be gray."""
+        if p.get('kind') not in ('operator', 'tool'):
+            return ''
+        if p.get('internal'):
+            return self.INTERNAL
+        texts, dyn = p.get('poll_texts') or [], p.get('poll_dynamic') or []
+        if not (texts or dyn):
+            return self.SILENT if p.get('has_poll') else self.NO_POLL
+        out = [f"理由 {len(texts)}: " + ' ／ '.join(pair(t, 50) for t in texts)] if texts else []
+        out += [f"［状態で決まる: {d}］" for d in dyn]
+        return ' '.join(out)
+
     def _parts_section(self, ja_of, table):
         """table: English -> the main table's row. A part's mark and date are its name's and tooltip's, read from
         there (the older date; empty while either is unconfirmed): the dates are kept in one place only."""
@@ -269,17 +287,25 @@ class Catalog:
                 tip = (tip + ' ' if tip else '') + '［状態で変わる］'
             marks, date = state(p.get('name', ''), '' if p.get('internal') else p.get('tip', ''))
             rows.append({'種類': self.PART_KINDS.get(kind, kind), 'クラス': c, '名前（英 → 日）': pair(p.get('name', '')),
-                         'ツールチップ（英 → 日）': tip, '押せない理由': str(p.get('poll_msgs') or ''),
+                         'ツールチップ（英 → 日）': tip, '押せない理由': self._reason(p, pair),
                          '出る場所': where, '機能': p.get('feature', ''), '印': marks, '確認日': date})
         order = list(self.PART_KINDS.values())
+        buttons = [r for r in rows if r['種類'] in ('ボタン', 'ツール')]
+        polled = [r for r in buttons if r['押せない理由'] not in (self.NO_POLL, self.INTERNAL)]
+        silent = sum(r['押せない理由'] == self.SILENT for r in polled)
         rows.sort(key=lambda r: (order.index(r['種類']) if r['種類'] in order else 9, r['機能'], r['クラス']))
         out = ['', '## 部品の一覧（自動で作る・読むだけ）', '',
                '名前を持つ部品（パネル・メニュー・ツール・ボタン）ごとに、名前とツールチップと出る場所を並べた見方。'
                '訳と確認日の正本は上の表で、ここは手で書かない。「出る場所」はパネルの置き場（タブ ＞ 親パネル）、'
                'ボタン・メニューは見本の状態で描いたときにそれを描いたパネル・メニュー。押せない理由はクラスの中の '
-               '`poll_message_set` の数。印と確認日は、名前とツールチップの行（上の表）から引いたもの'
+               '（ボタン・ツールだけ）: グレーで押せないときツールチップの下に足される理由（`poll_message_set`）。'
+               f'「{self.NO_POLL}」はいつも押せる、「{self.SILENT}」はグレーになっても理由が出ない、'
+               '「理由 N: …」は出す理由の英語（N 通り、上の表に種類「押せない理由」の行）、'
+               '「［状態で決まる: …］」はその関数が作る文。描画側の `enabled = False` で灰色にするボタンは数えていない（表の外）。'
+               '印と確認日は、名前とツールチップの行（上の表）から引いたもの'
                '（確認日は古いほう、どちらかが未確認なら空）。', '',
-               f"部品 {len(rows)}・見本の描画では出ないボタン／メニュー {unplaced}", '',
+               f"部品 {len(rows)}・見本の描画では出ないボタン／メニュー {unplaced}・"
+               f"押せない時があるボタン {len(polled)}（理由を出す {len(polled) - silent}・出さない {silent}）", '',
                '| ' + ' | '.join(self.PART_COLUMNS) + ' |', '|' + '---|' * len(self.PART_COLUMNS)]
         out += ['| ' + ' | '.join(self._cell(r[k]) for k in self.PART_COLUMNS) + ' |' for r in rows]
         return out, unplaced

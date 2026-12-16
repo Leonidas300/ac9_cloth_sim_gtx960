@@ -3,8 +3,7 @@
 (no toolbar, no sidebar), the pattern in the middle with the sidebar and a toolbar wide enough for the tools' names,
 the Properties editor (its Tool tab, tool_tab.py) on the right, one timeline under both 3D views (user 2026-10-28,
 to scrub the drape's frames; 2026-10-21 had none), no Outliner (user 2026-10-27: the pieces are in Lists > Pieces and
-AC9 Piece). The left view is in perspective: the view carried over keeps where it looks from, not an orthographic
-projection (a scene's 3D view left orthographic came over as is, user 2026-11-02).
+AC9 Piece). The left view opens in perspective at START_VIEW (until 2026-12-08 the user's view was carried over).
 
 The pattern view looks straight down on the layout, orthographic, its rotation locked, framed on the pieces (user
 2026-10-21: this replaces the Pattern View button). It is not a local view: pieces drawn or rebuilt later are new
@@ -17,8 +16,9 @@ resets every region's size and panel to the defaults (BLO_update_defaults_worksp
 only and the folded panels open (GUI 2026-10-27). The views are set after it is shown, on a timer (the window's
 screen changes after the operator returns).
 
-The file's workspace carries a version (VERSION, the custom property ac9_ws_version); a copy in the .blend from an
-older add-on is replaced by the new one (user 2026-10-27).
+The file's workspace carries a version (VERSION, the custom property ac9_ws_version). Every press replaces the copy
+in the .blend with a new one from workspace.blend, whatever its version (user 2026-12-08; until then a copy of the
+current version was shown again as the user had left it).
 """
 from . import messages as MSG
 import os
@@ -42,15 +42,12 @@ VERSION = 6            # workspace.blend's ac9_ws_version (1: the 2026-10-21 lay
                        # showed there, such as the deleted-pieces warning, opens as its default)
 
 
-def _view_of(screen, leftmost=False):
-    """The largest (or the leftmost) 3D view's view (to carry over to the new workspace's 3D view), or None."""
-    vs = [a for a in screen.areas if a.type == 'VIEW_3D'] if screen else []
-    if not vs:
-        return None
-    a = min(vs, key=lambda a: a.x) if leftmost else max(vs, key=lambda a: a.width * a.height)
-    rv = a.spaces.active.region_3d
-    return {'view_location': rv.view_location.copy(), 'view_rotation': rv.view_rotation.copy(),
-            'view_distance': rv.view_distance, 'view_perspective': 'PERSP'}
+# The left 3D view on every press: from above at the front left, as a new Blender file opens (its view's rotation),
+# on the world origin at about the height of a standing body's middle, near enough to see the whole body. Not the
+# user's view carried over (user 2026-12-08: a press puts everything back; the view of the screen it was pressed
+# from was the pattern view once that screen was the Work Screen itself).
+START_VIEW = {'view_location': (0.0, 0.0, 0.85), 'view_rotation': (0.7124, 0.4411, 0.2874, 0.4641),
+              'view_distance': 4.5, 'view_perspective': 'PERSP'}
 
 
 def _same_file(path):
@@ -229,7 +226,7 @@ def _configure_window(win, view, moved=None):
 
 
 class AC9_OT_SimWorkScreen(bpy.types.Operator):
-    """Show the AC9 Cloth Sim workspace: the 3D view on the left, the pattern in the middle with the tools and the sidebar, the Properties editor's Tool tab (the selected piece's or seam's settings) on the right. Made the first time, shown again after; one made by an older version of the add-on is replaced"""
+    """Show the AC9 Cloth Sim workspace: the 3D view on the left, the pattern in the middle with the tools and the sidebar, the Properties editor's Tool tab (the selected piece's or seam's settings) on the right. Made anew on every press: anything changed in it is put back as it was"""
     bl_idname = "ac9_cloth_sim.work_screen"
     bl_label = "Work Screen"
     bl_options = {'UNDO'}
@@ -237,20 +234,18 @@ class AC9_OT_SimWorkScreen(bpy.types.Operator):
     @classmethod
     def poll(cls, context):
         # A detached editor has a temporary Screen, not a full workspace layout.
-        return (context.window is not None and context.window.parent is None
-                and not context.window.screen.is_temporary)
+        if context.window is None or context.window.parent is not None or context.window.screen.is_temporary:
+            cls.poll_message_set(tx("Not in a separate window"))
+            return False
+        return True
 
     def execute(self, context):
+        # Made anew from workspace.blend on every press, the copy already in the file replaced whatever its version:
+        # the button is how a user puts the screen back. A copy that was reused kept what had gone wrong in it (a
+        # pattern view turned by a view-syncing add-on while its rotation was locked, which the press could not
+        # straighten; its lock taken off by hand, so the tools no longer took it for the pattern view; user 2026-12-08).
         win = context.window
         old = bpy.data.workspaces.get(NAME)
-        if old is not None and old.get('ac9_ws_version', 1) >= VERSION:
-            from . import view_setup, silhouette
-            view_setup.organize_existing(context)
-            moved = view_setup.collect_root(context)
-            silhouette.initialize_position(context)
-            win.workspace = old
-            bpy.app.timers.register(lambda: _configure(None, win, moved), first_interval=0.2)
-            return {'FINISHED'}
         if not os.path.exists(FILE):
             self.report({'ERROR'}, MSG.message("The workspace file is missing: {0}", FILE))
             return {'CANCELLED'}
@@ -259,17 +254,14 @@ class AC9_OT_SimWorkScreen(bpy.types.Operator):
         from . import view_setup
         view_setup.organize_existing(context)
         moved = view_setup.collect_root(context)
-        if old is not None:            # the older copy's 3D view carried over; renamed so the new one takes the name
-            view = _view_of(old.screens[0] if old.screens else None, leftmost=True)
+        if old is not None:            # renamed so the new one takes the name; deleted once no window shows it
             old.name = NAME + " (old)"
-        else:
-            view = _view_of(win.screen)
         ws = _load()
         from . import silhouette
         silhouette.initialize_position(context)
         win.workspace = ws
         bpy.app.timers.register(lambda: _settle(ws, old), first_interval=0.1)
-        bpy.app.timers.register(lambda: _configure(view, win, moved), first_interval=0.2)
+        bpy.app.timers.register(lambda: _configure(dict(START_VIEW), win, moved), first_interval=0.2)
         return {'FINISHED'}
 
 

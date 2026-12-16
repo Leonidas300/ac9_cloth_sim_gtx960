@@ -121,12 +121,12 @@ Notes:
 ## Hiding and showing
 
 - **H** hides the selected item, and **Alt+H** shows everything. A hidden item has not been deleted.
-- When you don't want to use a pattern piece, don't hide it with **H**; set the piece's state to "Off" (see "The 4 states of a piece" in [Workflow](features/pieces.md)).
+- To exclude a pattern piece from simulation, set its state to **Off**. Hiding it with **H** only changes visibility. See “Active, Freeze and Off” in [Visibility and states](features/pieces.md).
 - If you turn off the button of two overlapping circles at the upper right of the 3D Viewport (Overlays), the lines and colors that AC9 Cloth Sim draws on screen also disappear.
 
 ## Frames and the Timeline
 
-When you run with **Keep Simulate Frames** on, the frames of the simulation are kept as an animation, frame by frame (it is off by default, and then only the shape where it stopped is kept).
+Turn on **Keep Simulate Frames** to play recorded frames on the timeline. By default, only the shape at the end of a successful run is kept. See [recording limits and failed runs](features/run.md#recording-progress).
 
 - **Space** plays and stops.
 - **←** / **→** move one frame at a time, and **Shift+←** / **Shift+→** jump to the first and last frame.

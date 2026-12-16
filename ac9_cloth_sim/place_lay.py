@@ -151,7 +151,7 @@ def lay(context, spec, piece, got=None, targets=None, *, preparation=None):
     # the shape before it, as Part to Seam keeps it: Back to Adjusted Shape puts this back (user 2026-11-01: the two the same,
     # back to the shape on the guide before the press)
     PLV.save_before_seam(ob, spec)
-    why = PS.write_shape(ob, Vk, tris[k], Xr)
+    why = PS.write_shape(ob, Vk, tris[k], Xr, spec=spec)
     if why:
         return PB.refuse(preparation, why)
     ob[LAID_PROP] = json.dumps({'partners': [names[j] for j in row.get('partners', []) if j < len(names)],

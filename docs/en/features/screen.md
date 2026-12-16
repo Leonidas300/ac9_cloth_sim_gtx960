@@ -5,6 +5,10 @@ sidebar_position: 1
 
 # Find Your Way Around the Work Screen
 
+Pressing **Work Screen** hides armatures (bones) in its views. Character deformation continues to work, and other workspaces keep their display settings.
+
+**Work Screen** makes the screen anew on every press: anything changed in it (the views' direction and zoom, panel widths, split areas) is put back. If the screen gets into a bad state, press it again. To just go back to it, click the **AC9 Cloth Sim** tab among the workspaces at the top of the window.
+
 Use the left view for the garment in 3D and the center view for flat patterns. First [open the Work Screen](../blender-basics.md#open-work-screen), then locate the areas below.
 
 <a id="where-to-work"></a>
@@ -22,7 +26,7 @@ The overview marks the same five areas (1–5) in both languages. Match each num
 | 1: Left | 3D view | Inspect the body and garment, place pieces and check the simulated shape |
 | 2: Center | Pattern view | Draw flat pieces and edit points, edges, internal lines and sewing |
 | 3: Left edge of the pattern view | Toolbar | Choose pattern tools here. The 3D view also has a toolbar for placement and other 3D tasks. T toggles the toolbar in that view |
-| 4: Right edge of the pattern view | N sidebar | Open Setup, Pattern, Lists, Placement and Diagnose. N toggles it |
+| 4: Right edge of the pattern view | N sidebar | Open Setup, Body, Pattern, Lists and Diagnose. N toggles it |
 | 5: Far right | Properties editor | Run simulation and edit the selected piece, seam or internal line |
 
 The long strip at the bottom, with frame numbers and playback buttons, is the timeline. Use it to choose a recorded frame when records are available.
@@ -111,6 +115,8 @@ Values are shared by all views of the same scene.
 **Body & Garment Measurements** and **Measuring Tapes** are the same settings as in the Measure sidebar.
 The former controls body measurement lines/labels and matching garment lines in 3D; the latter controls manual 3D tapes and pattern measurement lines/values.
 The eye buttons preserve individual values when switched off; selection highlighting may remain visible.
+
+**Back Hatching** under Pieces (on by default) lays black and white stripes over the back of the pieces where it is seen in 3D, so you can tell which side faces out whatever the fabric's color. It is not drawn while Diagnosis shows Face Side.
 
 ### Show in 3D
 

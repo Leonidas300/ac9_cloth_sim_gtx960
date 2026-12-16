@@ -92,8 +92,15 @@ def draw_solver_preload(layout, context, running=False):
     prepare, released after idling). While a run goes the same row shows the run's own progress (_draw_run_progress):
     the bar that showed up under the buttons at the press moved the panel too."""
     from . import dress as D
+    from . import distribution as runtime
     if running:
         _draw_run_progress(layout, D)
+        return
+    if runtime.initial_prepare_state() == 'loading':
+        layout.label(text=tx('Initial preparation ({0:.0f} s elapsed)', runtime.initial_prepare_elapsed() or 0.0), icon='SORTTIME')
+        return
+    if runtime.initial_prepare_state() in ('failed', 'gpu_wait'):
+        layout.label(text=tx('Compute setup at simulation start'), icon='INFO')
         return
     state = D.solver_preload_status()['state']
     if state == 'loading':
@@ -590,17 +597,46 @@ class AC9_PT_SimBody(bpy.types.Panel):
         from . import placement as PL
         state = PL.guide_state(context, spec)
         row = layout.row(align=True)
-        # found by themselves once a garment and a body are both there (placement.auto_guides); the button finds them
-        # again, e.g. after the body was moved or changed under placed pieces
-        row.operator("ac9_cloth_sim.detect_guides", text="Detect", icon='MESH_CYLINDER')
+        # found by themselves once a garment and a body are both there (placement.auto_guides); the button makes the
+        # six again, e.g. after they were removed or the body was moved or changed (user 2026-12-11: one full row)
+        row.operator("ac9_cloth_sim.detect_guides", icon='MESH_CYLINDER')
         if state == 'missing':
-            draw_state(layout, context, tx("No guides: Detect to find them on the body"), icon='ERROR')
+            draw_state(layout, context, tx("No guides: Rebuild Auto Guides, or add one"), icon='ERROR')
         elif state == 'other':
             # placed pieces keep the guides they were placed on (user 2026-11-28 b-3)
-            draw_state(layout, context, tx("Guides are from {0}: Detect to use this body",
+            draw_state(layout, context, tx("Guides are from {0}: Rebuild Auto Guides to use this body",
                                            (spec.get('body') or {}).get('object', '')), icon='ERROR')
         elif state == 'ok':
             layout.label(text=tx("{0} guides", len(spec.get('guides', {}))), icon='CHECKMARK')
+        draw_guide_tools(layout, context, spec)
+
+
+def draw_guide_tools(layout, context, spec):
+    """The guides: shown, edited, added (between two points on the body, at the 3D cursor), removed. In the Body
+    panel with Detect, the guides' other way in (user 2026-12-10: they were in Placement, now 3D Placement). Add from
+    Bones stays an operator (F3) and is not shown: the work screen hides the armature its bones are chosen on (user
+    2026-12-10 b-1)."""
+    props = context.scene.ac9_cloth_sim
+    from . import guide_edit as GE
+    row = layout.row(align=True)
+    row.prop(props, "show_guides", text="", icon='HIDE_OFF')
+    if not GE.editing():
+        row.operator("ac9_cloth_sim.edit_guides", icon='OBJECT_ORIGIN')
+        return
+    # editing: Done large and red, so it is not forgotten (user 2026-12-11); the tools' headers say it too
+    row.alert = True
+    row.scale_y = 1.6
+    row.operator("ac9_cloth_sim.edit_guides", text="Done", icon='CHECKMARK')
+    # the cylinders' left / right mirror only while they are edited: it was taken for the pieces' (Fable
+    # review 2026-10-14, a user placing a raglan)
+    layout.prop(props, "guide_mirror", text="L/R together", toggle=True, icon='MOD_MIRROR')
+    # guides a person adds beside the six found on the body (user 2026-12-08, 2026-12-10): only while editing,
+    # since a guide added is always adjusted next (user 2026-12-11)
+    row = layout.row(align=True)
+    row.operator("ac9_cloth_sim.add_guide_points", icon='CURVE_PATH')
+    row.operator("ac9_cloth_sim.add_guide_cursor", icon='PIVOT_CURSOR')
+    if spec.get('guides'):
+        layout.operator("ac9_cloth_sim.remove_guide", icon='X')
 
 
 def draw_units(layout, context):
@@ -677,55 +713,23 @@ class AC9_PT_SimDraft(bpy.types.Panel):
         row = layout.row(align=True)        # the length unit is Setup's (user 2026-11-11); the snapping stays here
         from . import shape_tool as ST
         ST.draw_snap_settings(context, row)
-        # the toolbar's groups opened up, by what they make (user 2026-10-21); a tool's button shows pressed while it
-        # is the active tool, and pressed again goes back to Whole Pieces (user 2026-10-14 / 10-21 / 11-17)
-        from . import toolbar as TB
         spec, _ = store.get(context)
         from . import dress as _D
         exp = _D.experimental(context)
-        row = layout.row(align=True)        # the two pattern tools (user 2026-10-28, DECISIONS cloth-sim-transform-edit-split)
-        TB.tool_button(row, context, "ac9_cloth_sim.transform_pattern_tool", "Whole Pieces", 'ORIENTATION_GLOBAL')
-        TB.tool_button(row, context, "ac9_cloth_sim.edit_pattern_tool", "Edit Pieces", 'RESTRICT_SELECT_OFF')
-        # Update Seams is a labeled button in Setup's BOM box; manual regrouping remains available through F3.
-        for title, tools in (
-                ("Piece", (("draw_piece_tool", "Draw", 'MESH_DATA'), ("rect_tool", "Rectangle", 'MESH_PLANE'),
-                           ("ellipse_tool", "Ellipse", 'MESH_CIRCLE'))),
-                ("Internal", (("draw_line_tool", "Line", 'IPO_LINEAR'), ("internal_rect_tool", "Rectangle", 'MESH_PLANE'),
-                              ("internal_ellipse_tool", "Ellipse", 'MESH_CIRCLE'))),
-                ("Seams", (("edit_seams_tool", "Edit Seams", 'RESTRICT_SELECT_OFF'), ("add_seam_tool", "Add Seam", 'ADD'),
-                           ("add_seam_mn_tool", "Add M:N", 'ADD'))),
-                # buttons: two tools as the seams' (user 2026-11-29, DECISIONS cloth-sim-buttons-tools-2026-11-29),
-                # with Experimental Features only (user 2026-11-29: not tried in the simulation yet)
-                ) + ((("Buttons", (("edit_buttons_tool", "Edit Buttons", 'RESTRICT_SELECT_OFF'),
-                                    ("add_button_tool", "Add Buttons", 'ADD'))),) if exp else ()):
-            col = layout.column(align=True)
-            row = col.row()
-            row.label(text=tx(title))
-            for i in range(0, len(tools), 2):
-                row = col.row(align=True)
-                for tid, text, icon in tools[i:i + 2]:
-                    TB.tool_button(row, context, "ac9_cloth_sim." + tid, tx(text), icon)
+        # the toolbar is where a tool is picked: its buttons here are one folded list, closed until opened (user
+        # 2026-12-11, DECISIONS cloth-sim-panel-roles-2026-12-11: they were in the way of the toolbar's own)
+        tools_head, tools_body = layout.panel("ac9_cloth_sim_pattern_tools", default_closed=True)
+        tools_head.label(text_ctxt=CTX, text="Tools", icon='TOOL_SETTINGS')
+        if tools_body is not None:
+            draw_tool_buttons(tools_body, context, exp)
         if spec is not None and exp:                    # buttons (user 2026-10-22: out of their own panel)
             from . import button_ui as BU
             BU.draw_tools(layout, context, spec)
         elif spec is not None and spec.get('buttons'):  # kept in the file and simulated, their tools hidden: say so
             col = layout.column(align=True)
             col.label(text=tx("Buttons: {0} (Experimental Features to edit)", len(spec['buttons'])), icon='EXPERIMENTAL')
-        # what is done to the selected pieces (the Tool tab's AC9 Piece holds their settings; user 2026-10-21)
-        layout.separator()
-        col = layout.column(align=True)
-        col.label(text_ctxt=CTX, text="Selected Pieces")
-        row = col.row(align=True)
-        row.operator("ac9_cloth_sim.mirror_copy", text="Mirror Copy", icon='MOD_MIRROR')
-        # (Mirror to Pair, a twin made the mirror image of the other again, was taken out: deleting one and Mirror
-        # Copy of the other does it, user 2026-11-11)
-        # the name: the Tool tab's AC9 Piece field and F2 (user OK 2026-10-25: one place to look, not three)
-        row = col.row(align=True)
-        row.operator("ac9_cloth_sim.duplicate_pieces", text="Duplicate", icon='DUPLICATE')     # user 2026-10-26
-        row.operator("ac9_cloth_sim.delete_piece", text="Delete", icon='TRASH')
-        # Mirror 3D to Pair (the dressed shape of one side given to the other) is in the Tool tab's AC9 Piece now: it
-        # sat with the 2D tools here and read as one of them (user 2026-11-11, REVIEW_fable_flat_turn_snap_mirror_ui §3)
-        # Symmetric Edit is a piece's setting: the Tool tab's AC9 Piece (user 2026-10-21)
+        # what is done to the selected pieces is the Tool tab's Actions and the right-click menu (Mirror Copy,
+        # Duplicate, Delete were here: user 2026-12-11, the sidebar keeps what is done before selecting)
         apart = twins_apart(spec) if spec else []
         if apart:
             box = layout.box()
@@ -738,6 +742,34 @@ class AC9_PT_SimDraft(bpy.types.Panel):
         # Simulate is in the Run panel (user 2026-10-14: one place for the run buttons)
 
 
+def draw_tool_buttons(layout, context, exp):
+    """The pattern tools' buttons by what they make (user 2026-10-21); a tool's button shows pressed while it is the
+    active tool, and pressed again goes back to Whole Pieces (user 2026-10-14 / 10-21 / 11-17)."""
+    from . import toolbar as TB
+    row = layout.row(align=True)        # the two pattern tools (user 2026-10-28, DECISIONS cloth-sim-transform-edit-split)
+    TB.tool_button(row, context, "ac9_cloth_sim.transform_pattern_tool", "Whole Pieces", 'ORIENTATION_GLOBAL')
+    TB.tool_button(row, context, "ac9_cloth_sim.edit_pattern_tool", "Edit Pieces", 'RESTRICT_SELECT_OFF')
+    # Update Seams is a labeled button in Setup's BOM box; manual regrouping remains available through F3.
+    for title, tools in (
+            ("Piece", (("draw_piece_tool", "Draw", 'MESH_DATA'), ("rect_tool", "Rectangle", 'MESH_PLANE'),
+                       ("ellipse_tool", "Ellipse", 'MESH_CIRCLE'))),
+            ("Internal", (("draw_line_tool", "Line", 'IPO_LINEAR'), ("internal_rect_tool", "Rectangle", 'MESH_PLANE'),
+                          ("internal_ellipse_tool", "Ellipse", 'MESH_CIRCLE'))),
+            ("Seams", (("edit_seams_tool", "Edit Seams", 'RESTRICT_SELECT_OFF'), ("add_seam_tool", "Add Seam", 'ADD'),
+                       ("add_seam_mn_tool", "Add M:N", 'ADD'))),
+            # buttons: two tools as the seams' (user 2026-11-29, DECISIONS cloth-sim-buttons-tools-2026-11-29),
+            # with Experimental Features only (user 2026-11-29: not tried in the simulation yet)
+            ) + ((("Buttons", (("edit_buttons_tool", "Edit Buttons", 'RESTRICT_SELECT_OFF'),
+                                ("add_button_tool", "Add Buttons", 'ADD'))),) if exp else ()):
+        col = layout.column(align=True)
+        row = col.row()
+        row.label(text=tx(title))
+        for i in range(0, len(tools), 2):
+            row = col.row(align=True)
+            for tid, text, icon in tools[i:i + 2]:
+                TB.tool_button(row, context, "ac9_cloth_sim." + tid, tx(text), icon)
+
+
 def draw_keys(layout, context):
     """Every key of Edit Pieces, closed until opened: the tool's header shows only the keys for what is under the
     cursor (user 2026-10-23, Fable review REVIEW_fable_tool_hints_2026-10-23)."""
@@ -748,18 +780,18 @@ def draw_keys(layout, context):
         return
     n = max(12, _wrap_width(context) - 12)
     col = body.column(align=True)
-    for title, keys in (("Whole Pieces", DT.TRANSFORM_KEYS), ("Edit Pieces", DT.ALL_KEYS)):
+    from .core import tool_policy as TP
+    common = tuple((k, what) for k, what, _, _ in TP.COMMON_KEYS) + (("right-click", "the menu of what is under the cursor"),)
+    for title, keys in (("Every AC9 tool", common), ("Whole Pieces", DT.TRANSFORM_KEYS), ("Edit Pieces", DT.ALL_KEYS)):
         col.label(text=tx(title))
         for key, what in keys:
             for i, ln in enumerate(wrap(tx(what), n)):
                 sp = col.split(factor=0.3, align=True)
-                sp.label(text_ctxt=CTX, text=(tx(key) if key in ("click", "drag") else key) if i == 0 else "")   # a letter as is
+                sp.label(text_ctxt=CTX, text=(tx(key) if key in ("click", "drag", "right-click") else key) if i == 0 else "")   # a letter as is
                 sp.label(text=ln)
     # the other tools: their whole key line (the headers show one short hint each, user 2026-11-29)
     from . import toolbar as TB
     col.separator()
-    for ln in wrap(tx("Every AC9 tool: X/Del delete, right-click: menu"), n):
-        col.label(text=ln, translate=False)              # translated before it is wrapped
     for tool, keys in TB.KEYS.items():
         col.label(text=tx(TB.NAMES.get(tool, "Tape Around (one point)")), translate=False)
         for ln in wrap(tx(keys), n):
@@ -1082,95 +1114,20 @@ class AC9_PT_SimDiagnosis(bpy.types.Panel):
         diagnosis.draw_result(self.layout, context, spec)
 
 
-class AC9_PT_SimPlacement(bpy.types.Panel):
-    bl_space_type = 'VIEW_3D'
-    bl_region_type = 'UI'
-    bl_category = "AC9 Cloth Sim"
-    bl_label = "Placement"
-
-    @classmethod
-    def poll(cls, context):
-        return store.get(context)[0] is not None
-
-    def draw(self, context):
-        layout = self.layout
-        props = context.scene.ac9_cloth_sim
-        spec, _ = store.get(context)
-        # the body and Detect are in the Body panel (user 2026-11-28); editing the guides and showing them stay here,
-        # beside placing, so placing does not send one back up the tab
-        from . import guide_edit as GE
-        row = layout.row(align=True)
-        row.prop(props, "show_guides", text="", icon='HIDE_OFF')
-        if GE.editing():
-            row.alert = True
-            row.operator("ac9_cloth_sim.edit_guides", text="Done", icon='CHECKMARK')
-            # the cylinders' left / right mirror only while they are edited: it was taken for the pieces' (Fable
-            # review 2026-10-14, a user placing a raglan)
-            layout.prop(props, "guide_mirror", text="L/R together", toggle=True, icon='MOD_MIRROR')
-        else:
-            row.operator("ac9_cloth_sim.edit_guides", icon='OBJECT_ORIGIN')
-        gd = spec.get('guides', {})
-        # Guides are optional: Place also lays pieces flat on a surface or the floor. Keep the tools and
-        # body-independent checks/restoration available for bags and other garments without an avatar.
-        on = [pc['name'] for pc in spec['pieces'] if pc.get('enabled', True)]
-        placed = [n for n in on if n in spec.get('placement', {})]
-        layout.label(text=tx("{0} guides; {1} / {2} pieces placed", len(gd), len(placed), len(on)))
-        # Place is the Place tool (its operator only works in the 3D view's own region); dragging with it slides the
-        # pieces round their guide, which Adjust did (user 2026-10-15)
-        # Place and Whole Pieces side by side: placing and moving a placed piece (user 2026-11-23, Fable review
-        # REVIEW_fable_placement_panel_2026-11-23 b-2; the hint line that named Whole Pieces is gone). How to drag is
-        # in Place's tooltip and its header while dragging; how to pick targets is in the status bar while picking
-        # (b-3): the panel holds buttons and states only
-        row = layout.row(align=True)
-        from . import toolbar as TB
-        TB.tool_button(row, context, "ac9_cloth_sim.place_tool", TB.NAMES['PLACE'], 'PIVOT_CURSOR')
-        TB.tool_button(row, context, TB.WHOLE_PIECES_ID, TB.NAMES['TRANSFORM_PATTERN'], 'ORIENTATION_GLOBAL')
-        from . import placed_view as PLV
-        nob = len({ob.name for ob in PLV.objects(spec).values()})
-        from . import dress as D
-        dressed = D.has_result(D.garment(spec))
-        # no Fold button (user 2026-10-24): the Tool tab's Fold Angle on a line, a seam's Fold (deg), fold the adjusted shape
-        # The tools that pick targets (click, Enter) apart from the ones that act on a press, each under a short
-        # heading (user 2026-11-15, Fable review 2026-11-15 3-1)
-        layout.label(text=tx("Sew On"), icon='SNAP_EDGE')
-        # a small piece carried onto the pieces it is sewn to, its shape kept as far as it goes (user 2026-10-22)
-        row = layout.row(align=True)
-        row.operator_context = 'INVOKE_DEFAULT'
-        row.operator("ac9_cloth_sim.move_to_seam", text="Part to Seam", icon='SNAP_EDGE')
-        # a narrow band laid on the edge it is sewn to, for Live (user 2026-10-22); Experimental Features only (user
-        # 2026-11-30: Live sews in zero gravity since 11/19 and Part to Seam -> Live does its job, to be taken out --
-        # experiments/claude_band_vs_ends_2026-11-22)
-        if D.experimental(context):
-            row.operator("ac9_cloth_sim.lay_on_edge", text="Band on Edge", icon='MOD_CURVE')
-        # check first, then fix (user 2026-11-23 b-1): Diagnose says what is inside the body or through cloth, red,
-        # moving nothing; its line is what the last press found (no shape read here)
-        layout.label(text=tx("Adjust Placement"), icon='SELECT_EXTEND')
-        row = layout.row(align=True)
-        # the piece on top of the ones it overlaps, only when asked (user 2026-10-25)
-        row.operator("ac9_cloth_sim.move_outside", text="Move Outside", icon='SELECT_EXTEND')
-        # out of the body and off the other cloth, no physics; what is left red (user 2026-10-24)
-        row.operator("ac9_cloth_sim.settle_placed", text="Settle", icon='MOD_SMOOTH')
-        # the three steps back, the nearest first: the selected pieces, else all (user 2026-10-22)
-        col = layout.column(align=True)
-        col.operator("ac9_cloth_sim.reset", text="Back to Adjusted Shape", icon='LOOP_BACK')
-        col.operator("ac9_cloth_sim.reset_placed", text="Back to Placed Shape", icon='LOOP_BACK')
-        col.operator("ac9_cloth_sim.clear_placement", text="Back to Flat", icon='MESH_PLANE')
-        row = layout.row()
-        row.operator("ac9_cloth_sim.unplace", text=S.UNPLACE_NAME, icon='X')
-        if placed and not nob and not dressed:
-            # placed but no objects (Place and the guides found again make them): nothing to click in 3D. A state,
-            # not a how-to: shown with Show Hints off too (Fable review 2026-11-23 a-7)
-            draw_state(layout, context, tx("No placed shapes: Place the pieces again"), icon='ERROR')
-        ob = context.active_object
-        if ob is not None and ob.get(PLV.PROP) and ob.get(PLV.GARMENT_PROP, '') == PLV.garment(spec):
-            # the active placed piece's move from its placement (the spec's pose; G / R and the fields change it)
-            p = PLV.pose_of(ob) or {'loc': [0.0] * 3, 'rot': [0.0] * 3}
-            col = layout.column(align=True)
-            col.label(text=ob[PLV.PROP] + (tx(" + {0}", ob[PLV.TWIN_PROP]) if ob.get(PLV.TWIN_PROP) else ""))
-            col.label(text_ctxt=CTX, text=tx("Move ") + "  ".join(U.num(context, v, signed=True) for v in p['loc']) + " " + U.unit(context)[1])
-            col.label(text_ctxt=CTX, text=tx("Turn ") + "  ".join(tx("{0:+.1f}", v) for v in p['rot']) + tx(" deg"))
-            # Type Move (set_pose) is not drawn here (user 2026-11-12): Tool tab > AC9 Piece > Location & Rotation
-        # the pair's state and buttons: Tool tab > AC9 Piece > Pair (user 2026-11-11, REVIEW_fable_pair_ui b-1)
+def draw_placed_state(layout, context, spec):
+    """The garment's placed pieces with no objects (Place and the guides found again make them): nothing to click in
+    3D. A state, not a how-to: shown with Show Hints off too (Fable review 2026-11-23 a-7). In the Tool tab's AC9
+    Garment since the sidebar's 3D Placement panel went (user 2026-12-15, DECISIONS cloth-sim-panel-roles-2026-12-11):
+    its tools are the toolbar's and what is done to a placed piece is its right-click menu and the Tool tab's
+    Actions; its guide and piece counts were dropped."""
+    on = [pc['name'] for pc in spec['pieces'] if pc.get('enabled', True)]
+    placed = [n for n in on if n in spec.get('placement', {})]
+    if not placed:
+        return
+    from . import placed_view as PLV
+    from . import dress as D
+    if not {ob.name for ob in PLV.objects(spec).values()} and not D.has_result(D.garment(spec)):
+        draw_state(layout, context, tx("No placed shapes: Place the pieces again"), icon='ERROR')
 
 
 def lr_state(spec, name):
@@ -1615,7 +1572,7 @@ class AC9_PT_SimLists(bpy.types.Panel):
         col = layout.column(align=True)
         from . import dress as _D
         exp = _D.experimental(context)  # Fasteners (the garment buttons): Experimental Features only (user 2026-11-29)
-        for tabs in (('SEAMS', 'PIECES', 'FABRICS'), ('OBSTACLES', 'TAPES') + (('FASTENERS',) if exp else ())):
+        for tabs in (('SEAMS', 'PIECES', 'FABRICS'), ('OBSTACLES', 'TAPES', 'PINS') + (('FASTENERS',) if exp else ())):
             row = col.row(align=True)
             for t in tabs:
                 row.prop_enum(props, "list_tab", t)
@@ -1643,6 +1600,9 @@ class AC9_PT_SimLists(bpy.types.Panel):
         elif tab == 'FASTENERS':
             from . import button_ui as BU
             BU.draw_list(layout, context, spec)
+        elif tab == 'PINS':
+            from . import pin_list as PNL
+            PNL.draw_list(layout, context, spec)
         else:
             from . import measure_edit as MEE
             MEE.draw_list(layout, context)
@@ -1768,6 +1728,14 @@ class AC9_PT_ViewBlender(bpy.types.Panel):
         _toggle_xray_operator(row, context, text="")
 
 
+def _tool_header_guide_edit(self, context):
+    """Blender's tool settings row (outside the Work Screen) with a tool not AC9's: Edit Guides' red line and Done
+    first, as the AC9 tools draw it (toolbar._with_mismatch)."""
+    from . import toolbar
+    if toolbar.active_tool(context) not in toolbar.ALL_TOOL_IDS:
+        toolbar.guide_edit_header(self.layout, context)
+
+
 def _header_tool_settings(self, context):
     """The Work Screen views' header (_work_header; user 2026-11-29: Blender's header items ran long and the pattern
     tools read none of them). Both: AC9 Overlays first, then the active tool's settings and one-line hint in the view
@@ -1778,6 +1746,7 @@ def _header_tool_settings(self, context):
     if not view:
         return
     layout = self.layout
+    from . import toolbar
     props = getattr(context.scene, 'ac9_cloth_sim', None)
     if props is not None and props.spec_text is not None:
         draw_overlay_switch(layout.row(align=True), props, view)
@@ -1788,7 +1757,12 @@ def _header_tool_settings(self, context):
         item, tool, _icon = cls._tool_get_active(context, 'VIEW_3D', 'OBJECT', with_icon=True)
     except Exception:          # a newer Blender's toolbar code: no tool settings in the header
         item = None
-    if item is not None and item.draw_settings is not None and _hint_view(context, item.idname) == view:
+    here = item is not None and item.draw_settings is not None and _hint_view(context, item.idname) == view
+    if view == 'WORLD' and not (here and item.idname in toolbar.ALL_TOOL_IDS):
+        # Edit Guides' red line and Done in this view's header whatever the tool (user 2026-12-11: with Whole
+        # Pieces, whose settings are in the pattern view's header, the 3D view showed none)
+        toolbar.guide_edit_header(layout, context)
+    if here:
         item.draw_settings(context, layout, tool)
     elif view == 'WORLD' and item is not None and item.idname == 'ac9_cloth_sim.transform_pattern_tool':
         # Whole Pieces' settings are in the pattern view; its gizmo is this view's (user 2026-11-29)
@@ -1839,10 +1813,11 @@ def _skip_blender_header(on):
             return
 
 
-# the panels' order in the tab is this order (no bl_order): Setup, Body, Pattern, Placement, Diagnosis, Lists (user
-# 2026-11-28: a first garment is the two panels at the top, then down the tab in the order of the work)
+# the panels' order in the tab is this order (no bl_order): Setup, Body, Pattern, Diagnosis, Lists (user
+# 2026-11-28: a first garment is the two panels at the top, then down the tab in the order of the work; the 3D
+# Placement panel went 2026-12-15)
 CLASSES = (AC9_PT_SimOverlays, AC9_OT_SimOverlaysToggle, AC9_UL_SimSeams, AC9_PT_SimMissing, AC9_PT_SimLegacyOwner, AC9_PT_SimMain, AC9_PT_SimBody,
-           AC9_PT_SimDraft, AC9_PT_SimPlacement, AC9_PT_SimDiagnosis, AC9_PT_SimLists, AC9_PT_SimRoles,
+           AC9_PT_SimDraft, AC9_PT_SimDiagnosis, AC9_PT_SimLists, AC9_PT_SimRoles,
            AC9_PT_ViewBlender)
 
 
@@ -1866,6 +1841,7 @@ def register():
     store.register_handlers()
     bpy.types.VIEW3D_HT_header.append(_header)
     bpy.types.VIEW3D_HT_header.prepend(_header_tool_settings)
+    bpy.types.VIEW3D_HT_tool_header.prepend(_tool_header_guide_edit)
     _skip_blender_header(True)
 
 
@@ -1876,6 +1852,7 @@ def unregister():
             delattr(bpy.types.Scene, k)
     bpy.types.VIEW3D_HT_header.remove(_header)
     bpy.types.VIEW3D_HT_header.remove(_header_tool_settings)
+    bpy.types.VIEW3D_HT_tool_header.remove(_tool_header_guide_edit)
     store.unregister_handlers()
     for c in reversed(CLASSES):
         bpy.utils.unregister_class(c)

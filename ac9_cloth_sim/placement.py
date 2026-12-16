@@ -34,12 +34,42 @@ from . import store
 from . import toolbar as TB
 from . import click_log as CL
 from .core import body_axes as BA
+from .core import guide_kind as GK
 from .core import spec as S
 from . import selection as SEL
 
 MM = 0.001
 GAP = 10.0        # mm between pieces placed together
-CENTER_PX = 12    # on the torso or neck guide, the center line (front / back) this close on screen takes the click
+CENTER_PX = 12    # a guide's snap lines (the torso and neck's center front / back among them) this close on screen hold the click
+_CENTER_NAMES = {('torso', 90.0): 'center front', ('neck', 90.0): 'center front',
+                 ('torso', -90.0): 'center back', ('neck', -90.0): 'center back'}
+
+
+def snap_line(region, rv3d, name, g, th, h, at, inside=False):
+    """(theta, label) of the guide's snap line (overlay.SNAP_THETAS, at the turn nearest th) nearest `at` on screen
+    (the point held, region px) within CENTER_PX at height h, or None. Only the lines on the side the pieces go --
+    the near side, Inside the far one (Fable 2026-12-11 A-5: seen from the front in an orthographic view, the center
+    front and back lie on the same pixels)."""
+    if at is None:
+        return None
+    from .core import guide_shape as GS
+    spans = [(0.0, 360.0)]
+    if rv3d is not None:
+        Mi = rv3d.view_matrix.inverted()
+        eye = np.array(Mi.translation) * 1000.0 if rv3d.is_perspective else np.array(Mi.col[2].xyz)
+        spans = GS.angle_spans(GS.visible_range(g, eye, rv3d.is_perspective), inside)
+    best = None
+    for th_c in overlay.SNAP_THETAS:
+        if not GS.in_spans(th_c, spans):
+            continue
+        th_n = th_c + 360.0 * round((th - th_c) / 360.0)        # the turn nearest where it is
+        xy = location_3d_to_region_2d(region, rv3d, Vector(BA.point(g, th_n, h) * MM))
+        if xy is None:
+            continue
+        d = (xy - at).length
+        if d <= CENTER_PX and (best is None or d < best[0]):
+            best = (d, th_n, _CENTER_NAMES.get((name, th_c)) or tx("{0:.0f} deg line", th_c % 360.0))
+    return None if best is None else best[1:]
 
 
 def selected_pieces(context):
@@ -408,7 +438,7 @@ def _start_notes(context, spec, res, selected=None):
     """Placement warnings shared by a rebuilt shape and a committed drag candidate."""
     if selected is not None:
         res = dict(res, **{key: {n: value for n, value in res.get(key, {}).items() if n in selected}
-                          for key in ('in_body', 'closures', 'overlaps')})
+                          for key in ('in_body', 'closures', 'overlaps', 'split', 'over_center')})
     out = []
     obs = PLV.objects(spec)
     from . import diagnose as DG
@@ -423,25 +453,46 @@ def _start_notes(context, spec, res, selected=None):
         if top is None:
             out.append(tx("{0}: which end of its closure goes on top is not set (AC9 Piece's Ends: Left on Top or "
                           "Right on Top): its ends may cross when sewn", name))
+    # left / right guides that overlap (user 2026-12-16, DECISIONS cloth-sim-mirror-guide-split-2026-12-16): one line
+    # each, cut at the center (dress._own_side) or, guides not a mirrored pair near vertical, left as laid
+    if res.get('split'):
+        out.append(tx("The left and right guides overlap, so the pieces were cut at the center ({0} pieces)",
+                      len(res['split'])))
+    if res.get('over_center'):
+        out.append(tx("Left and right pieces overlap. Adjust the guides' radius or position: {0}",
+                      ', '.join(sorted(res['over_center']))))
     # nothing moves a piece off another it overlaps (user 2026-10-25, DECISIONS cloth-sim-no-auto-placement-2026-10-25):
     # it starts through it or hidden under it, said and red; Move Outside moves the one selected off
     return out
 
 
 class AC9_OT_SimDetectGuides(bpy.types.Operator):
-    """Find the placement guides (torso, neck, arms, legs) from the body object. The avatar must stand upright, facing -Y"""
+    """Make the six guides found on the Body again (torso, neck, arms, legs), hand edits of them dropped; the guides you
+    added stay as they are. The avatar must stand upright, facing -Y"""
     bl_idname = "ac9_cloth_sim.detect_guides"
-    bl_label = "Detect Guides"
+    bl_label = "Rebuild Auto Guides"
     bl_options = {'REGISTER', 'UNDO'}
 
     @classmethod
     def poll(cls, context):
         ob = context.scene.ac9_cloth_sim.body
-        return ob is not None and ob.type == 'MESH' and store.get(context)[0] is not None
+        if ob is None:
+            cls.poll_message_set(tx("Choose the body first (Body)"))
+            return False
+        if ob.type != 'MESH':
+            cls.poll_message_set(tx("The body is not a mesh"))
+            return False
+        if store.get(context)[0] is None:
+            cls.poll_message_set(tx("No pattern yet: Import BOM, or draw a piece"))
+            return False
+        return True
 
     def execute(self, context):
         try:
             level, msg = detect(context, context.scene.ac9_cloth_sim.body)
+        except MSG.MessageError as exc:
+            self.report({'ERROR'}, exc.message)
+            return {'CANCELLED'}
         except Exception as exc:
             self.report({'ERROR'}, MSG.message("Could not find the body's levels (upright, facing -Y?): {0}", exc))
             return {'CANCELLED'}
@@ -456,10 +507,22 @@ class AC9_OT_SimDetectGuides(bpy.types.Operator):
 BODY_GUIDES = 'ac9_guides'      # on the body object, JSON {'guides', 'body', 'key'}; a file without it is left as is
 
 
-def body_info(ob, m):
-    """The spec['body'] entry for guides found on body `ob` with the levels `m` (body_axes.guides)."""
-    return {'object': ob.name, 'z_crotch': m['z_crotch'], 'z_armpit': m['z_armpit'],
-            'z_neck': m['z_neck'], 'torso_half_width_armpit': m['torso_half_width_armpit']}
+def body_info(ob, m, center=None):
+    """The spec['body'] entry for guides found on body `ob` with the levels `m` (body_axes.guides). `center`: world mm
+    (x, y) of the body's center plane, kept apart from the torso guide so the pairs keep mirroring about the body once
+    the torso guide is removed or moved (user 2026-12-11)."""
+    out = {'object': ob.name, 'z_crotch': m['z_crotch'], 'z_armpit': m['z_armpit'],
+           'z_neck': m['z_neck'], 'torso_half_width_armpit': m['torso_half_width_armpit']}
+    if center is not None:
+        out['center'] = [round(float(center[0]), 3), round(float(center[1]), 3)]
+    return out
+
+
+def body_center(co):
+    """World mm (x, y) of a body with no torso guide (not a person standing): the middle of its box."""
+    if not len(co):
+        return [0.0, 0.0]
+    return [round(float(0.5 * (co[:, i].min() + co[:, i].max())), 3) for i in (0, 1)]
 
 
 def body_key(co):
@@ -486,6 +549,25 @@ def remember(ob, guides, info, co):
         return False
 
 
+def keep_on_body(guides):
+    """What a body keeps of a garment's guides as its default: the six found on it and those made along its bones (a
+    guide added at the 3D cursor is the garment's own, not the body's)."""
+    return {k: g for k, g in (guides or {}).items() if GK.attached(k, g)}
+
+
+def remember_body_default(context, spec):
+    """The garment's guides kept on the body set, when they are that body's (not guides of another body carried over):
+    after a guide is added along its bones, removed, or corrected by hand (Edit Guides' Done)."""
+    body = context.scene.ac9_cloth_sim.body
+    if spec is None or body is None or body.type != 'MESH' or not GK.auto(spec.get('guides')):
+        return False
+    if (spec.get('body') or {}).get('no_auto'):
+        return False            # some of the six removed on this garment: the body keeps its own
+    if (spec.get('body') or {}).get('object') != body.name:
+        return False
+    return remember(body, keep_on_body(spec['guides']), spec.get('body') or {}, body_arrays(context, body)[0])
+
+
 def kept(ob, co):
     """The guides body `ob` keeps, as {'guides', 'body'}, when made on its present shape `co`; None otherwise."""
     raw = ob.get(BODY_GUIDES) if ob is not None else None
@@ -501,22 +583,41 @@ def kept(ob, co):
 
 
 def detect(context, ob, reuse=False):
-    """The guides found on body `ob` written to the garment, its placed objects made again on them. Returns (report
-    level, message); raises when the body's levels are not found. Detect Guides and the automatic first detection
-    (auto_guides) are this one function. `reuse`: take the body's kept guides when made on its present shape (the
-    automatic one); Detect always finds them again and makes them the body's default."""
+    """The six guides found on body `ob` written to the garment, its placed objects made again on them. Returns (report
+    level, message); raises when the body's levels are not found. Rebuild Auto Guides and the automatic first
+    detection (auto_guides) are this one function. `reuse`: take the body's kept guides when made on its present shape
+    (the automatic one); Rebuild always finds them again and makes them the body's default. The guides a person added
+    stay as they are (measured once, user 2026-12-11); a garment whose six were removed has them back."""
     co, tri = body_arrays(context, ob)
     got = kept(ob, co) if reuse else None
     spec = S.loads(S.dumps(sync(context)))
-    if got is not None:
-        spec['guides'], spec['body'] = got['guides'], got['body']
-        gd = list(got['guides'])
+    # only the six found on the body are found again: the guides a person added stay as they are, the garment's own
+    # over the body's default of the same name
+    mine = GK.custom(spec.get('guides'))
+    body_added = GK.custom(got['guides']) if got is not None else {}
+    notes = []
+    if got is not None and GK.auto(got['guides']):
+        auto_g, spec['body'] = GK.auto(got['guides']), got['body']
+        added = {**body_added, **mine}
     else:
-        found, m = BA.guides(BA.Body(co, tri))
-        gd = list(found)
-        spec['guides'] = BA.to_json(found)
-        spec['body'] = body_info(ob, m)
-        remember(ob, spec['guides'], spec['body'], co)
+        added = {**body_added, **mine}
+        try:
+            found, m = BA.guides(BA.Body(co, tri))
+            auto_g = BA.to_json(found)
+            spec['body'] = body_info(ob, m, center=auto_g['torso']['o'][:2])
+        except Exception:
+            # not a person standing (a dog, a body of another shape, user 2026-12-10): the guides added on it stay
+            if not any(GK.attached(k, g) for k, g in added.items()):
+                raise MSG.MessageError("No standing person found on the body (upright, facing -Y?): add guides on it "
+                                       "with Add from 2 Points")
+            auto_g = {}
+            spec['body'] = {'object': ob.name, 'center': body_center(co)}
+            notes.append(MSG.message("No standing person found on the body: the added guides were kept"))
+        got = None
+    gd = list(auto_g)
+    spec['guides'] = {**auto_g, **added}
+    if got is None:
+        remember(ob, keep_on_body(spec['guides']), spec['body'], co)
     store.put(context, spec)
     # the placed objects were made on the old guides: made again on the new ones at once, moved by their moves
     # (the spec keeps them). Before, they were only removed and a button made them again: a placed piece without
@@ -527,13 +628,17 @@ def detect(context, ob, reuse=False):
     had = sorted(objs)
     PLV.remove(list(objs), spec)
     PLV.forget(spec)                # shapes a Dress kept were made on the old guides too
-    notes = []
     if had:
-        notes = remake_missing(context, spec, had)
+        notes += remake_missing(context, spec, had)
     overlay.invalidate()
+    if not gd:
+        head = MSG.message("{0} added guides kept", len(added))
+    else:
+        head = ((MSG.message("{0} guides kept on the body: ", len(gd)) if got is not None
+                 else MSG.message("{0} guides: ", len(gd))) + ", ".join(gd)
+                + (MSG.message("; {0} added guides kept", len(added)) if added else ""))
     return ('WARNING' if notes else 'INFO',
-            (MSG.message("{0} guides kept on the body: ", len(gd)) if got is not None else MSG.message("{0} guides: ", len(gd)))
-            + ", ".join(gd)
+            head
             + (MSG.message("; {0} placed objects made again on the new guides, with their moves", len(old)) if old else "")
             + MSG.join("", (MSG.message("; ") + x for x in notes)))
 
@@ -544,7 +649,11 @@ def guide_state(context, spec):
     ob = context.scene.ac9_cloth_sim.body
     if spec is None or ob is None:
         return 'none'
-    if not spec.get('guides'):
+    gs = spec.get('guides')
+    # the six found on the body; of the guides a person added, those on the body count when there are no six (a dog);
+    # with the six removed on purpose (no_auto, user 2026-12-11) any guide left counts
+    no_auto = (spec.get('body') or {}).get('no_auto')
+    if not GK.auto(gs) and not (no_auto and gs) and not any(GK.attached(k, g) for k, g in GK.custom(gs).items()):
         return 'missing'
     found_on = (spec.get('body') or {}).get('object')
     return 'other' if found_on and found_on != ob.name else 'ok'
@@ -559,10 +668,14 @@ def auto_guides(context):
     try:
         spec = store.get(context)[0]
         ob = context.scene.ac9_cloth_sim.body
-        if spec is None or ob is None or ob.type != 'MESH' or spec.get('placement'):
+        # placed round one of the body's six or laid flat: kept; a bag's pieces round a guide of its own do not stop it
+        if spec is None or ob is None or ob.type != 'MESH' or any(
+                GK.is_auto(p.get('guide')) or S.is_flat(p) for p in (spec.get('placement') or {}).values()):
             return ''
         if guide_state(context, spec) not in ('missing', 'other'):
             return ''
+        if (spec.get('body') or {}).get('no_auto') and (spec.get('body') or {}).get('object') == ob.name:
+            return ''           # the six removed on purpose on this body: only Rebuild Auto Guides brings them back
         return detect(context, ob, reuse=True)[1]
     except Exception as exc:
         print("AC9 Cloth Sim: guides not found automatically:", exc)    # i18n-skip: console only
@@ -611,6 +724,12 @@ def split_worn(spec, names):
     return [n for n in names if n not in worn], sorted(worn)
 
 
+def _surface_name(name):
+    """What a flat piece lies on, for the header and the report: the ground in the user's language, an object's or a
+    guide's name as it is (a name that is also a word of the dictionary was translated; Fable 2026-12-11 A-10)."""
+    return tx(GROUND) if name == GROUND else name
+
+
 class AC9_OT_SimPlace(bpy.types.Operator):
     """Place the selected pieces: press on a guide round the avatar, drag to slide them round and along it, release to keep. Several pieces go side by side"""
     bl_idname = "ac9_cloth_sim.place"
@@ -646,6 +765,12 @@ class AC9_OT_SimPlace(bpy.types.Operator):
         d = np.array(region_2d_to_vector_3d(region, rv3d, (mx, my)))
         snap = snap and not self.ctrl
         if self.kind == 'flat':
+            face_guide = getattr(self, '_drag_face_guide', None)
+            if face_guide is not None:
+                # begun on a guide's face: held to that guide's faces, never off onto the floor (user 2026-12-11:
+                # a drag begun on a guide stays on it), the faces of the box changed as it goes round
+                h = flat_hit(context, mx, my, only_guide=face_guide)
+                return self._snap_ground(region, rv3d, h) if snap else h
             # pieces already laid flat keep the ground they may lie on (laid there before the avatar came)
             h = flat_hit(context, mx, my, ground=True if getattr(self, 'move_flat', False) else None)
             return self._snap_ground(region, rv3d, h) if snap else h
@@ -655,7 +780,10 @@ class AC9_OT_SimPlace(bpy.types.Operator):
             return None
         if guide is not None:             # the guide chosen for this gesture, including a fresh placement
             g = guides[guide]
-            h = BA.ray_hit({guide: g}, o, d)
+            h = self._turn_hit(region, rv3d, guide, g, mx, my) if (
+                getattr(self, 'pressed', False) and self.kind == 'guide') else None
+            if h is None:
+                h = BA.ray_hit({guide: g}, o, d, far=getattr(self, "inside", False))
             if h is None:
                 # off the cylinder (a piece standing out from it, or the cursor beside it): the spot on it nearest
                 # the ray, so a placed piece slides wherever it is held (user 2026-11-17)
@@ -666,41 +794,59 @@ class AC9_OT_SimPlace(bpy.types.Operator):
             if self.rel_guide is not None:
                 return (self._slide_center(region, rv3d, h) if snap else None) or (*h, None)
         else:
-            h = BA.ray_hit(guides, o, d) if guides else None
+            h = BA.ray_hit(guides, o, d, far=getattr(self, "inside", False)) if guides else None
+            if h is not None and self.kind is None:
+                from .core import guide_shape as GS
+                fh = GS.ray_face(guides, o, d, bool(getattr(self, "inside", False)))
+                if fh is not None and fh[3] < h[3]:
+                    h = None        # a guide's face in front of the wall (a box before the torso): laid flat on it
         if h is None:
             if self.kind is not None:
                 return None
             h = flat_hit(context, mx, my)
             return self._snap_ground(region, rv3d, h) if snap else h
-        if h[0] in ('torso', 'neck') and snap:
-            # the center line (front theta 90, back -90 in the guide's frame) holds the click when near it on screen
-            g = self.guides[h[0]]
-            for th_c, label in ((90.0, 'center front'), (-90.0, 'center back')):
-                xy = location_3d_to_region_2d(region, rv3d, Vector(BA.point(g, th_c, h[2]) * MM))
-                hx = location_3d_to_region_2d(region, rv3d, Vector(BA.point(g, h[1], h[2]) * MM))
-                if xy is not None and hx is not None and (xy - hx).length <= CENTER_PX:
-                    return (h[0], th_c, h[2], h[3], label)
+        if snap and h[0] in guides:
+            # the guide's four lines (theta 90 / -90 / 0 / 180 in its frame: on the torso and neck the center front and
+            # back) hold the click when near on screen (every guide, user 2026-12-10; the torso and neck's center
+            # lines only before)
+            g = guides[h[0]]
+            hx = location_3d_to_region_2d(region, rv3d, Vector(BA.point(g, h[1], h[2]) * MM))
+            line = snap_line(region, rv3d, h[0], g, h[1], h[2], hx, inside=bool(getattr(self, 'inside', False)))
+            if line is not None:
+                return (h[0], line[0], h[2], h[3], line[1])
         return (*h, None)
+
+    def _turn_hit(self, region, rv3d, name, g, mx, my):
+        """Held on a cylinder: (name, theta, h, t) from how far the mouse moved since the press -- along the guide's
+        axis on screen its height, across it the turn round -- not from where the ray meets the wall (user 2026-12-11:
+        near a thin arm's edges the angle under the cursor jumped, the pieces went where they were not wanted). None
+        where the screen cannot tell the two apart (looking down the axis): the ray as before."""
+        t = getattr(self, '_turn', None)
+        if t is None or t.get('guide') != name:
+            t = self._turn = dict(turn_frame(region, rv3d, name, g, self.press_xy, bool(getattr(self, 'inside', False)))
+                                  or {}, guide=name)
+        if 'inv' not in t:
+            return None
+        dh, dth = t['inv'] @ np.array([mx - t['xy'][0], my - t['xy'][1]], float)
+        lo, hi = sorted((float(g['h0']), float(g['h1'])))
+        return (name, t['th'] + float(dth), min(max(t['h'] + float(dh), lo), hi), t['t'])
 
     def _slide_center(self, region, rv3d, h):
         """Sliding placed pieces on the torso or neck: the pressed piece held on the center front / back when it comes
         near it on screen, as a press on the guide is (user 2026-11-04). The hit returned moves it exactly there."""
-        if not self.rel or self.press is None or h[0] not in ('torso', 'neck'):
+        guides = getattr(self, 'guides', None) or {}
+        if not self.rel or self.press is None or h[0] not in guides:
             return None
         lead = self.drag_piece if self.drag_piece in self.rel else next(iter(self.rel))
         p = self.rel[lead]
         th = float(p['theta']) + h[1] - self.press[1]
         hh = float(p['h']) + h[2] - self.press[2]
-        g = self.guides[h[0]]
+        g = guides[h[0]]
         at = location_3d_to_region_2d(region, rv3d, Vector(BA.point(g, th, hh) * MM))
-        if at is None:
+        line = snap_line(region, rv3d, h[0], g, th, hh, at, inside=bool(getattr(self, 'inside', False)))
+        if line is None:
             return None
-        for th_c, label in ((90.0, 'center front'), (-90.0, 'center back')):
-            th_c += 360.0 * round((th - th_c) / 360.0)          # the turn nearest where it is
-            xy = location_3d_to_region_2d(region, rv3d, Vector(BA.point(g, th_c, hh) * MM))
-            if xy is not None and (xy - at).length <= CENTER_PX:
-                return (h[0], self.press[1] + th_c - float(p['theta']), h[2], h[3], label)
-        return None
+        return (h[0], self.press[1] + line[0] - float(p['theta']), h[2], h[3], line[1])
 
     def _ground_ref(self, frame):
         """World mm of the point that holds on the center lines for this ground frame: the pressed piece's anchor
@@ -715,6 +861,8 @@ class AC9_OT_SimPlace(bpy.types.Operator):
         x, 0 with no body) and on Y = 0 when near on screen (CENTER_PX), as the center front holds a press on the torso
         (user 2026-11-11). A left / right pair is held on Y only: on X its two sides would lie on each other. Only the
         ground (faces of meshes: not yet). The hit's label says which ('X = 0', 'Y = 0', 'X = 0, Y = 0')."""
+        if h is not None and h[0] == S.FLAT and len(h) > 5 and h[5] is not None:
+            return self._snap_face(region, rv3d, h)
         if h is None or h[0] != S.FLAT or h[2] != GROUND:
             return h
         frame = h[1]
@@ -743,6 +891,64 @@ class AC9_OT_SimPlace(bpy.types.Operator):
         f = dict(frame, o=[round(float(v), 3) for v in np.asarray(frame['o'], float) + shift])
         self.snap_at = ref + shift
         return (h[0], f, h[2], h[3], ', '.join(labels))
+
+    def _fill(self, context):
+        """World m triangles of what the pieces go on now: the guide face hit, or the guide's wall on the side they go
+        (the near side, Inside the far one), from this view's eye."""
+        from .core import guide_shape as GS
+        h = self.hit
+        if h is None:
+            return []
+        if h[0] == S.FLAT:
+            return [tuple(p * MM) for p in GS.face_tris(h[5])] if len(h) > 5 and h[5] is not None else []
+        g = (self.guides or {}).get(h[0])
+        if g is None or GS.is_box(g):
+            return []
+        ev = overlay.view_eye(context)
+        if ev is None:
+            return []
+        rng = GS.visible_range(g, np.asarray(ev[0], float) * (1000.0 if ev[1] else 1.0), ev[1])
+        return [tuple(p * MM) for p in GS.wall_tris(g, GS.angle_spans(rng, bool(getattr(self, 'inside', False))))]
+
+    def _fix_kind(self):
+        """The drag's kind fixed by what it began on: round a guide, or flat -- on a guide's face (then held to that
+        guide's faces), on a surface or on the ground."""
+        flat = self.hit[0] == S.FLAT
+        self.kind = 'flat' if flat else 'guide'
+        self._drag_guide = None if flat else self.hit[0]
+        on_face = flat and len(self.hit) > 5 and self.hit[5] is not None
+        self._drag_face_guide = self.hit[2] if on_face else None
+        self._turn = None                # measured again from this press (_turn_hit)
+
+    def _snap_face(self, region, rv3d, h):
+        """A hit on a guide's face (a box's, a cylinder's end) with the pieces' center held on the face's two center
+        lines when near on screen (CENTER_PX), as on the ground (user 2026-12-11: a box snaps to its faces' centers).
+        The face is guide_shape.faces' (kind, center, normal, u, half u, v, half v, ...), world mm."""
+        frame, face = h[1], h[5]
+        ref = self._ground_ref(frame)
+        at = location_3d_to_region_2d(region, rv3d, Vector(ref * MM))
+        if at is None:
+            return h
+        c = np.asarray(face[1], float)
+        shift = np.zeros(3)
+        n = 0
+        lines = []
+        # held across u: on the center line that runs along v (drawn), and the other way round
+        for axis, along in ((face[3], (face[5], face[6])), (face[5], (face[3], face[4]))):
+            axis = np.asarray(axis, float)
+            q = ref - axis * float(np.dot(ref - c, axis))          # onto the center line across this axis
+            xy = location_3d_to_region_2d(region, rv3d, Vector(q * MM))
+            if xy is not None and (xy - at).length <= CENTER_PX:
+                shift += q - ref
+                n += 1
+                lines.append(along)
+        if not n:
+            return h
+        f = dict(frame, o=[round(float(v), 3) for v in np.asarray(frame['o'], float) + shift])
+        self.snap_at = ref + shift
+        self.snap_lines = lines           # only the center lines it is held on (user 2026-12-11: not always a cross)
+        label = tx("center of the face") if n == 2 else tx("center line of the face")
+        return (h[0], f, h[2], h[3], label, face)
 
     def _placements(self, hit):
         """Per selected piece: its own (theta, h). Several pieces are put side by side round the guide in their
@@ -776,14 +982,18 @@ class AC9_OT_SimPlace(bpy.types.Operator):
             # placed again: a tilted piece stays tilted (its Tilt is the piece's, not the press's), and a Ring Size set
             # by hand stays (Auto is measured again where it is released)
             old = self.spec.get('placement', {}).get(pc, {})
-            out[pc] = with_tilt({'guide': name, 'theta': round(th0 + np.degrees(cx / r), 3), 'h': round(h0, 3),
+            # inside, the row goes round the other way (seen from inside it reads left to right)
+            th = th0 + np.degrees(cx / r) * (-1.0 if self.inside else 1.0)
+            out[pc] = with_tilt({'guide': name, 'theta': round(th, 3), 'h': round(h0, 3),
                                  'anchor': np.round(self.anchors[pc], 3).tolist(),
-                                 **({'ring': old['ring']} if old.get('ring') else {})},
+                                 **({'ring': old['ring']} if old.get('ring') else {}),
+                                 **({'inside': True} if self.inside else {})},
                                 old.get('tilt', 0.0))
             x += w + GAP
         return out
 
-    def _draw(self, context):
+    def _draw(self, context, width=3.0, alpha=1.0):
+        """The fill, the snap mark and the pieces' outlines (place_preview draws the hover's with this too, thinner)."""
         try:
             sh = gpu.shader.from_builtin('POLYLINE_UNIFORM_COLOR')
             gpu.state.blend_set('ALPHA')
@@ -793,11 +1003,38 @@ class AC9_OT_SimPlace(bpy.types.Operator):
             if self.hit is not None:
                 sh.uniform_float('lineWidth', 3.0)
                 sh.uniform_float('color', (1.0, 0.85, 0.2, 0.9))
-                if self.hit[0] != S.FLAT:
-                    batch_for_shader(sh, 'LINES', {'pos': [tuple(p) for p in overlay.guide_lines(self.guides[self.hit[0]])]}).draw(sh)
+                fill = self._fill(context)
+                if fill:
+                    # what the pieces go on, lightly filled (user 2026-12-11: in place of the guide's lines in yellow)
+                    sp = gpu.shader.from_builtin('UNIFORM_COLOR')
+                    sp.bind()
+                    from . import pre_click
+                    sp.uniform_float('color', pre_click.FACE_FILL)
+                    batch_for_shader(sp, 'TRIS', {'pos': fill}).draw(sp)
+                    sh.bind()
                 sh.uniform_float('lineWidth', 3.0)
                 sh.uniform_float('color', (0.3, 1.0, 0.5, 1.0))
-                if self.hit[4] and self.hit[0] == S.FLAT:
+                if self.hit[4] and self.hit[0] == S.FLAT and len(self.hit) > 5 and self.hit[5] is not None:
+                    # held on a guide face's center lines: those lines and a white dot where they cross
+                    fc = self.hit[5]
+                    c = self.snap_at * MM
+                    L = []
+                    for ax, hl in (getattr(self, 'snap_lines', None) or ((fc[3], fc[4]), (fc[5], fc[6]))):
+                        a = np.asarray(ax, float) * hl * MM
+                        L += [tuple(c - a), tuple(c + a)]
+                    sh.uniform_float('lineWidth', 1.5)
+                    sh.uniform_float('color', (1.0, 1.0, 1.0, 0.6))
+                    batch_for_shader(sh, 'LINES', {'pos': L}).draw(sh)
+                    sp = gpu.shader.from_builtin('UNIFORM_COLOR')
+                    sp.bind()
+                    sp.uniform_float('color', (1.0, 1.0, 1.0, 1.0))
+                    gpu.state.point_size_set(16.0)
+                    batch_for_shader(sp, 'POINTS', {'pos': [tuple(c)]}).draw(sp)
+                    gpu.state.point_size_set(1.0)
+                    sh.bind()
+                    sh.uniform_float('lineWidth', 3.0)
+                    sh.uniform_float('color', (0.3, 1.0, 0.5, 1.0))
+                elif self.hit[4] and self.hit[0] == S.FLAT:
                     # held on the ground's center lines: the lines along the ground and a white dot at the center
                     c = self.snap_at * MM
                     L = []
@@ -826,7 +1063,9 @@ class AC9_OT_SimPlace(bpy.types.Operator):
                     batch_for_shader(sp, 'POINTS', {'pos': [tuple(w)]}).draw(sp)
                     gpu.state.point_size_set(1.0)
                     sh.bind()
-                for pts in getattr(self, '_candidate', {}).get('lines', {}).values():
+                sh.uniform_float('lineWidth', width)
+                sh.uniform_float('color', (0.3, 1.0, 0.5, alpha))
+                for pts in (getattr(self, '_candidate', None) or {}).get('lines', {}).values():
                     batch_for_shader(sh, 'LINES', {'pos': pts}).draw(sh)
             gpu.state.blend_set('NONE')
         except Exception:
@@ -850,8 +1089,11 @@ class AC9_OT_SimPlace(bpy.types.Operator):
         self._candidate_cache = {}
         self.guides = self.spec.get('guides') or {}
         self.kind = None                  # 'guide' / 'flat' once pressed (a drag stays the kind it was pressed as)
+        # Inside (the tool's setting, user 2026-12-11): on the inside of a guide, face in -- a lining
+        self.inside = bool(context.scene.ac9_cloth_sim.place_inside)
         self.move_flat = False            # moving pieces already laid flat: the ground stays (ground_allowed)
         self._drag_guide = None          # a new gesture may choose a new guide; the held gesture may not
+        self._drag_face_guide = None     # the same for a guide's faces
         self.ctrl = event.ctrl            # held: no snapping to the center lines
         self.snap_at = None               # world mm of the center held on the ground's center lines (drawn)
         selected = selected_pieces(context)
@@ -862,21 +1104,13 @@ class AC9_OT_SimPlace(bpy.types.Operator):
         TB._skipped_worn[:] = worn
         if not selected:
             return {'CANCELLED'}
-        kind, touched, face = TB.under(context, event.mouse_region_x, event.mouse_region_y)
-        hit_piece = PLV.placed_face_piece(context, touched, face) if kind == 'PLACED' and SEL.owns(context, touched) else None
-        self.drag_piece = hit_piece if hit_piece in selected else None
-        self.touched = (touched.name, face) if self.drag_piece is not None else None
+        tg = press_target(context, self.spec, selected, event.mouse_region_x, event.mouse_region_y)
+        self.drag_piece, self.touched, selected, sel = tg['piece'], tg['touched'], tg['selected'], tg['sel']
         self.press_xy = (event.mouse_region_x, event.mouse_region_y)
         self._gesture = dict(xy=self.press_xy, t=time.perf_counter(), moves=0, far=0.0,
                              tablet=bool(getattr(event, 'is_tablet', False)))
-        if self.drag_piece in selected:
-            # An already-selected shared object skipped select_object on this
-            # press. Its touched face, not its stored source, owns this drag.
-            selected = [self.drag_piece] + [n for n in selected if n != self.drag_piece]
+        if tg['on_selected']:
             PLV.clear_control_hints()
-        # pieces on the dressed garment are not placed again by a drag (user 2026-11-17: Back to Adjusted Shape first); the
-        # Place tool's press says so in one line (TB._skipped_worn)
-        sel = lead_only(self.spec, selected, selected_first=True)
         self.anchors = {pc: piece_anchor(self.outlines[pc]) for pc in sel}
         from . import place_candidate as PC
         participants = with_pairs(self.spec, sel)
@@ -887,9 +1121,6 @@ class AC9_OT_SimPlace(bpy.types.Operator):
         pl = self.spec.get('placement', {})
         self.rel, self.rel_guide, self.press = None, None, None
         g0 = pl.get(self.drag_piece, {}).get('guide') if self.drag_piece else None
-        if self.drag_piece and any(pl.get(pc, {}).get('guide') != g0 for pc in sel):
-            # A multi-guide selection is re-placed together, never silently narrowed to the touched guide.
-            self.drag_piece, g0 = None, None
         if self.drag_piece and S.is_flat(pl.get(self.drag_piece)):
             # a flat piece pressed on: the selected flat pieces move with the cursor over what is behind them
             self.kind = 'flat'
@@ -898,10 +1129,13 @@ class AC9_OT_SimPlace(bpy.types.Operator):
             self.press = self._hit(context, event.mouse_region_x, event.mouse_region_y, snap=False)
             if self.press is not None:
                 self.rel = {pc: pl[pc] for pc in sel if S.is_flat(pl.get(pc))}
+                if len(self.press) > 5 and self.press[5] is not None:
+                    self._drag_face_guide = self.press[2]      # on a guide's face: moved over that guide's faces
             else:
                 self.kind, self.move_flat = None, False
         elif g0 in self.guides:
             self.rel_guide = g0
+            self.inside = S.inside(pl.get(self.drag_piece))      # slid on the side of the wall it is on
             self.press = self._hit(context, event.mouse_region_x, event.mouse_region_y, snap=False)
             if self.press is not None:
                 self.rel = {pc: pl[pc] for pc in sel if pc in pl and pl[pc]['guide'] == g0}
@@ -915,6 +1149,8 @@ class AC9_OT_SimPlace(bpy.types.Operator):
         self.hit = self._hit(context, event.mouse_region_x, event.mouse_region_y)
         self.pressed = False
         self.mouse = (event.mouse_region_x, event.mouse_region_y)
+        from . import pre_click
+        pre_click.clear(context)          # the hover's preview: this drag's own drawing takes over
         self._handle = bpy.types.SpaceView3D.draw_handler_add(self._draw, (context,), 'WINDOW', 'POST_VIEW')
         try:
             self._status(context)
@@ -934,8 +1170,9 @@ class AC9_OT_SimPlace(bpy.types.Operator):
             txt = (tx("Place {0} piece(s): move over a guide, a surface or the ground", n) if ground_allowed(context)
                    else tx("Place {0} piece(s): move over a guide or a surface", n))
         elif self.hit[0] == S.FLAT:
-            txt = (tx("Move {0} flat piece(s) on {1}   ", n, tx(self.hit[2])) if self.rel is not None
-                   else tx("Lay {0} piece(s) flat on {1}   ", n, tx(self.hit[2])))
+            on = _surface_name(self.hit[2])
+            txt = (tx("Move {0} flat piece(s) on {1}   ", n, on) if self.rel is not None
+                   else tx("Lay {0} piece(s) flat on {1}   ", n, on))
             if self.hit[4]:
                 txt += tx("({0})   ", self.hit[4])
         elif self.rel is not None:
@@ -946,12 +1183,7 @@ class AC9_OT_SimPlace(bpy.types.Operator):
         else:
             where = self.hit[4] if self.hit[4] else tx("{0:.0f} deg, {1}", self.hit[1], U.fmt(context, self.hit[2]))
             txt = tx("Place {0} piece(s) on {1} ({2})   ", n, self.hit[0], where)
-        if self.hit is not None and self.hit[0] == S.FLAT:
-            txt += tx("release: keep   location / rotation: Tool tab, AC9 Piece")
-        elif self.hit is not None:
-            # angle only, height only, turned over: the Tool tab's AC9 Piece (user 2026-11-01: nothing held while
-            # dragging, a press always slides)
-            txt += tx("release: keep   angle / height / tilt: Tool tab, AC9 Piece")
+        # only what the drag needs (user 2026-12-11: the Tool tab's hint pushed "Ctrl: no snapping" out of sight)
         context.area.header_text_set(txt + tx("   Ctrl: no snapping") + tx("   Esc / right click: cancel"))
 
     def _update_candidate(self, context):
@@ -980,7 +1212,8 @@ class AC9_OT_SimPlace(bpy.types.Operator):
         full, _ = S.mirror_twins(spec, sources=set(new))
         # Only the operation's editable participants acquire a new placement basis.
         spec['placement'].update({n: p for n, p in full.items() if n in selected})
-        self._candidate = PC.build(context, spec, selected, cache=getattr(self, '_candidate_cache', None))
+        self._candidate = PC.build(context, spec, selected, cache=getattr(self, '_candidate_cache', None),
+                                   in_body=getattr(self, '_in_body', True))
         self._candidate_key = key
 
     def _finish(self, context):
@@ -1029,8 +1262,7 @@ class AC9_OT_SimPlace(bpy.types.Operator):
                 # a drag begun over nothing to place on (the pattern's plane) reached a guide or a surface: from here
                 self.pressed = True
                 self.press_xy = self.mouse
-                self.kind = 'flat' if self.hit[0] == S.FLAT else 'guide'
-                self._drag_guide = None if self.kind == 'flat' else self.hit[0]
+                self._fix_kind()
             self._status(context)
             return {'RUNNING_MODAL'}
         if event.type in {'ESC', 'RIGHTMOUSE'} and event.value == 'PRESS':
@@ -1058,8 +1290,7 @@ class AC9_OT_SimPlace(bpy.types.Operator):
         if event.value == 'PRESS' and not self.pressed:
             self.pressed = True
             self.press_xy = (event.mouse_region_x, event.mouse_region_y)
-            self.kind = 'flat' if self.hit[0] == S.FLAT else 'guide'
-            self._drag_guide = None if self.kind == 'flat' else self.hit[0]
+            self._fix_kind()
             self._status(context)
             return {'RUNNING_MODAL'}
         if self.pressed and event.value in {'RELEASE', 'PRESS'}:
@@ -1082,9 +1313,11 @@ class AC9_OT_SimPlace(bpy.types.Operator):
             r = PC.commit(context, self._candidate)
             r += [MSG.message("{0}: {1} dropped (placed again)", n, MSG.join(', ', k)) for n, k in sorted(lost.items())]
             overlay.invalidate()
-            SEL.project(context, self._selection, active=self._selection_lead, view='world')
+            # placed: the pieces are let go and deselected (user 2026-12-12: still orange, they looked held and the
+            # next click seemed to fail); a click on one takes it up again
+            SEL.deselect_all(context)
             self._finish(context)
-            where = MSG.message(self.hit[2]) if self.hit[0] == S.FLAT else self.hit[0]
+            where = _surface_name(self.hit[2]) if self.hit[0] == S.FLAT else self.hit[0]
             self.report({'WARNING'} if r else {'INFO'},
                         MSG.message("Placed {0} piece(s) on {1}", len(new), where) + MSG.join('', (MSG.message("; ") + x for x in r)))
             return TB._branch_done('placed', {'FINISHED'})
@@ -1122,10 +1355,11 @@ def ground_allowed(context):
     the same condition as the guides Place uses (toolbar.placement_guides: a Body set, shown in this view). With an
     avatar shown, a drag meant for a cylinder that started on the floor stuck the pieces to it (user 2026-11-30);
     hiding or removing the avatar brings the ground back, for bags and other pieces laid off the body."""
-    return not TB.placement_guides(context, store.get(context)[0])
+    # only the body's guides stop it: a bag's guide added at the 3D cursor leaves the ground to place on beside it
+    return not any(GK.attached(k, g) for k, g in TB.placement_guides(context, store.get(context)[0]).items())
 
 
-def flat_hit(context, mx, my, ground=None):
+def flat_hit(context, mx, my, ground=None, only_guide=None):
     """(FLAT, frame, where, t, None) for a press off the guides (user 2026-11-10): the nearest face under the cursor
     of the surfaces pieces may be laid on (placeable_surface), the pieces laid flat on it, their face along its normal;
     nothing there: the ground (Z = 0), face up, when ground (None: ground_allowed) -- else None. None on the visible
@@ -1140,7 +1374,7 @@ def flat_hit(context, mx, my, ground=None):
     t_plane = _pattern_plane_t(context, o, d)
     graph = context.evaluated_depsgraph_get()
     best = None
-    for ob in _surfaces(context):
+    for ob in (() if only_guide is not None else _surfaces(context)):
         ev = ob.evaluated_get(graph)
         M = ev.matrix_world
         Mi = M.inverted_safe()
@@ -1156,11 +1390,26 @@ def flat_hit(context, mx, my, ground=None):
             continue
         wn = (Mi.transposed().to_3x3() @ nrm).normalized()
         best = (t, w, wn, ob.name)
+    # the guides' flat faces: a box's walls, bottom and lid, the bottom of a guide at the 3D cursor (user 2026-12-11),
+    # the nearer of them and the surfaces
+    from .core import guide_shape as GS
+    spec = store.get(context)[0]
+    gd = TB.placement_guides(context, spec) if spec else {}
+    if only_guide is not None:
+        gd = {only_guide: gd[only_guide]} if only_guide in gd else {}
+    if gd:
+        fh = GS.ray_face(gd, np.array(o) * 1000.0, np.array(d), bool(context.scene.ac9_cloth_sim.place_inside))
+        if fh is not None and (best is None or fh[3] * 0.001 < best[0]):
+            best = (fh[3] * 0.001, Vector((fh[1] * 0.001).tolist()), Vector(fh[2].tolist()), fh[0], fh[4], fh[5])
     if best is not None:
-        t, w, wn, name = best
+        t, w, wn, name = best[:4]
         if t_plane is not None and t_plane <= t + PLANE_TOL:
             return None
-        return (S.FLAT, BA.flat_frame(np.array(w) * 1000.0, np.array(wn), LIFT_FLAT), name, t, None)
+        up = best[4] if len(best) > 4 else None         # a guide's face: the piece's up follows the guide
+        face = best[5] if len(best) > 5 else None       # and the face, for its center lines (_snap_ground)
+        return (S.FLAT, BA.flat_frame(np.array(w) * 1000.0, np.array(wn), LIFT_FLAT, up=up), name, t, None, face)
+    if only_guide is not None:
+        return None
     if not (ground_allowed(context) if ground is None else ground):
         return None
     if abs(d.z) < 1e-6:
@@ -1170,6 +1419,71 @@ def flat_hit(context, mx, my, ground=None):
         return None
     p = o + d * t
     return (S.FLAT, BA.flat_frame(np.array(p) * 1000.0, [0.0, 0.0, 1.0], LIFT_FLAT), GROUND, t, None)
+
+
+def press_target(context, spec, selected, x, y, under=None):
+    """What a Place press at region (x, y) takes, for the press and the hover's preview alike (place_preview): {'piece':
+    the selected placed piece pressed on, whose selection then moves from where it is -- None when the selection is
+    on several guides (re-placed together, never narrowed to the touched guide) or nothing selected is under it,
+    'touched': (object name, face) pressed on a selected piece, 'selected': the selection with that piece first,
+    'sel': lead_only of it (pairs once), 'on_selected': pressed on a selected placed piece, 'kind': TB.under's}. Pieces
+    on the dressed garment are not placed again by a drag (user 2026-11-17: Back to Adjusted Shape first): selected
+    comes without them (split_worn)."""
+    kind, touched, face = under if under is not None else TB.under(context, x, y)
+    hit_piece = PLV.placed_face_piece(context, touched, face) if kind == 'PLACED' and SEL.owns(context, touched) else None
+    piece = hit_piece if hit_piece in selected else None
+    out = {'kind': kind, 'touched': (touched.name, face) if piece is not None else None, 'on_selected': piece is not None}
+    if piece is not None:
+        # An already-selected shared object skipped select_object on this press. Its touched face, not its stored
+        # source, owns this drag.
+        selected = [piece] + [n for n in selected if n != piece]
+    sel = lead_only(spec, selected, selected_first=True)
+    pl = spec.get('placement', {})
+    g0 = pl.get(piece, {}).get('guide') if piece else None
+    if piece and any(pl.get(pc, {}).get('guide') != g0 for pc in sel):
+        piece = None
+    return dict(out, piece=piece, selected=selected, sel=sel)
+
+
+def moves_from_where_it_is(spec, piece):
+    """True when a press on this selected placed piece (press_target) slides the selection from where it is: laid
+    flat, or round a guide still there. False: the selection goes under the cursor (the hover shows it)."""
+    p = (spec.get('placement') or {}).get(piece) if piece else None
+    return bool(p) and (S.is_flat(p) or p.get('guide') in (spec.get('guides') or {}))
+
+
+TURN_MIN_SIN = 0.25    # the axis and the turn this far from parallel on screen, else the ray (looking down an arm)
+
+
+def turn_frame(region, rv3d, name, g, xy, inside=False):
+    """How the mouse moves a piece held on cylinder g from the press at xy: {'xy', 'th', 'h', 't', 'inv'} -- inv
+    turns a mouse move (px) into (dh mm, dtheta deg), from the guide's axis and its turn on screen at the wall facing
+    the eye (the far wall inside), so a thin or slanted guide (an arm in an A stance) turns at the same rate all
+    round. None: no wall under the press, or the axis seen end on (TURN_MIN_SIN)."""
+    o = np.array(region_2d_to_origin_3d(region, rv3d, xy)) * 1000.0
+    d = np.array(region_2d_to_vector_3d(region, rv3d, xy))
+    h = BA.ray_hit({name: g}, o, d, far=inside)
+    if h is None:
+        n = BA.ray_nearest(g, o, d)
+        if n is None:
+            return None
+        h = (name, *n)
+    _, th0, h0, t0 = h[:4]
+    ld = np.asarray(g['R'], float) @ (d / np.linalg.norm(d))
+    face = np.degrees(np.arctan2(ld[1], ld[0]) if inside else np.arctan2(-ld[1], -ld[0]))
+
+    def px(th, hh):
+        v = location_3d_to_region_2d(region, rv3d, Vector(BA.point(g, th, hh) * MM))
+        return None if v is None else np.array((v.x, v.y), float)
+    a, b, c, e = px(face, h0), px(face, h0 + 10.0), px(face - 2.0, h0), px(face + 2.0, h0)
+    if a is None or b is None or c is None or e is None:
+        return None
+    u, w = (b - a) / 10.0, (e - c) / 4.0            # px per mm along the axis, px per degree round
+    M = np.array([[u[0], w[0]], [u[1], w[1]]])
+    det = float(np.linalg.det(M))
+    if abs(det) < TURN_MIN_SIN * float(np.linalg.norm(u) * np.linalg.norm(w)) or abs(det) < 1e-12:
+        return None
+    return {'xy': tuple(map(float, xy)), 'th': float(th0), 'h': float(h0), 't': float(t0), 'inv': np.linalg.inv(M)}
 
 
 PLANE_TOL = 1e-5     # m: the pattern's plane this near the face / ground hit counts as on it (they are often both Z = 0)
@@ -1298,27 +1612,38 @@ def flat_where(context, spec, outlines, name):
 
 
 class AC9_OT_SimUnplace(bpy.types.Operator):
-    """Remove selected pieces from 3D so they can be placed again. Linked pairs return together. Keep the 2D patterns, internal lines, fold settings, seams and fabrics; discard their 3D placement and hand edits. Select pieces first. Ctrl+Z restores the change"""
+    """Remove selected pieces from 3D so they can be placed again. Nothing selected: every placed piece, after a question. Linked pairs return together. Keep the 2D patterns, internal lines, fold settings, seams and fabrics; discard their 3D placement and hand edits. Ctrl+Z restores the change"""
     bl_idname = "ac9_cloth_sim.unplace"
     bl_label = S.UNPLACE_NAME
     bl_options = {'REGISTER', 'UNDO'}
 
     @classmethod
     def poll(cls, context):
-        return store.get(context)[0] is not None and not _dress_running()
+        if store.get(context)[0] is None:
+            cls.poll_message_set(tx("No pattern yet: Import BOM, or draw a piece"))
+            return False
+        if _dress_running():
+            cls.poll_message_set(tx("Not while a simulation runs"))
+            return False
+        return True
 
-    def execute(self, context):
-        from . import dress as D, display_state as DS, control_basis as CB
-        from . import piece_move as PM, garment_mark as GM, place_check as PCK
-        current, outlines = store.get(context)
-        selected = set(selected_pieces(context))
-        if not selected:
-            self.report({'WARNING'}, MSG.message("Select the pieces to return to unplaced first"))
-            return {'CANCELLED'}
-        names = set(selected)
-        if current.get('symmetry') != 'off':
-            pairs = [(a, b) for a, b in S.pair_relations(current, any_state=True)
-                     if not S.pair_unlinked(current, a, b)]
+    @staticmethod
+    def _names(context, spec):
+        """The selected pieces; nothing selected, every piece in 3D (a placement or a placed object), as Back to
+        Adjusted Shape and Back to Flat do (user 2026-12-08)."""
+        sel = set(selected_pieces(context))
+        # AC9's own objects only: a body or a light selected alongside does not make it take every piece
+        if not sel and SEL.facts(context):
+            raise MSG.error(ValueError, "The selected objects do not identify any pieces; nothing was changed")
+        return sel if sel else S.placed_after_twins(spec) | set(PLV.objects(spec))
+
+    @staticmethod
+    def _with_pairs(spec, names):
+        """names and every linked pair partner of them (an Off twin too): the pieces that actually return."""
+        names = set(names)
+        if spec.get('symmetry') != 'off':
+            pairs = [(a, b) for a, b in S.pair_relations(spec, any_state=True)
+                     if not S.pair_unlinked(spec, a, b)]
             for _ in range(len(pairs) + 1):
                 before = set(names)
                 for a, b in pairs:
@@ -1326,6 +1651,43 @@ class AC9_OT_SimUnplace(bpy.types.Operator):
                         names.update((a, b))
                 if names == before:
                     break
+        return names
+
+    @staticmethod
+    def _returning(spec, names):
+        """Of names, the pieces that have something in 3D to give back: a placement (their own or their twin's
+        followed) or a placed object. An Off twin never placed comes along but is not counted."""
+        return set(names) & (S.placed_after_twins(spec) | set(spec.get('placement', {})) | set(PLV.objects(spec)))
+
+    def invoke(self, context, event):
+        spec = store.get(context)[0]
+        try:
+            # the question counts what returns, linked twins with them (an Off twin went uncounted, 2026-12-08)
+            n = len(self._returning(spec, self._with_pairs(spec, self._names(context, spec))))
+        except ValueError as exc:
+            self.report({'WARNING'}, MSG.exception_message(exc))
+            return {'CANCELLED'}
+        if not SEL.facts(context) and n:
+            return context.window_manager.invoke_confirm(
+                self, event, title=tx("Return all placed pieces to unplaced?"),
+                message=tx("Remove all {0} placed pieces from 3D? Their placement and hand edits are dropped; Ctrl+Z "
+                           "restores the change", n),
+                confirm_text=tx(S.UNPLACE_NAME))
+        return self.execute(context)
+
+    def execute(self, context):
+        from . import dress as D, display_state as DS, control_basis as CB
+        from . import piece_move as PM, garment_mark as GM, place_check as PCK
+        current, outlines = store.get(context)
+        try:
+            selected = self._names(context, current)
+        except ValueError as exc:
+            self.report({'WARNING'}, MSG.exception_message(exc))
+            return {'CANCELLED'}
+        if not selected:
+            self.report({'WARNING'}, MSG.message("No pieces are placed in 3D"))
+            return {'CANCELLED'}
+        names = self._with_pairs(current, selected)
         g = D.garment(current)
         # The mask needs authoritative membership. Refuse before any partial removal.
         from . import mesh_correspondence as MC
@@ -1385,7 +1747,16 @@ class AC9_OT_SimClearPlacement(bpy.types.Operator):
     @classmethod
     def poll(cls, context):
         spec = store.get(context)[0]
-        return spec is not None and bool(spec.get('placement')) and not _dress_running()
+        if spec is None:
+            cls.poll_message_set(tx("No pattern yet: Import BOM, or draw a piece"))
+            return False
+        if not spec.get('placement'):
+            cls.poll_message_set(tx("No placed shape yet (Place it)"))
+            return False
+        if _dress_running():
+            cls.poll_message_set(tx("Not while a simulation runs"))
+            return False
+        return True
 
     def _names(self, context, spec):
         sel = set(selected_pieces(context))
@@ -1527,7 +1898,16 @@ class AC9_OT_SimResetPlaced(bpy.types.Operator):
     @classmethod
     def poll(cls, context):
         spec = store.get(context)[0]
-        return spec is not None and bool(spec.get('placement')) and not _dress_running()
+        if spec is None:
+            cls.poll_message_set(tx("No pattern yet: Import BOM, or draw a piece"))
+            return False
+        if not spec.get('placement'):
+            cls.poll_message_set(tx("No placed shape yet (Place it)"))
+            return False
+        if _dress_running():
+            cls.poll_message_set(tx("Not while a simulation runs"))
+            return False
+        return True
 
     def _names(self, context, spec):
         """The selected pieces that are on and placed, with their pairs; all placed pieces when none is selected."""
@@ -1743,7 +2123,13 @@ class AC9_OT_SimPair(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        return store.get(context)[0] is not None and len(selected_pieces(context)) == 2
+        if store.get(context)[0] is None:
+            cls.poll_message_set(tx("No pattern yet: Import BOM, or draw a piece"))
+            return False
+        if len(selected_pieces(context)) != 2:
+            cls.poll_message_set(tx("Select two pieces"))
+            return False
+        return True
 
     @PB.prepared_consumer
     def execute(self, context, *, preparation=None):
@@ -1901,7 +2287,8 @@ class AC9_OT_SimMirrorPose(bpy.types.Operator):
             set_pair_middle(sp, a, b)
         keep = {k: sp['placement'][b][k] for k in ('unlinked',) if k in sp['placement'].get(b, {})}
         sp['placement'][b] = dict(S.mirrored_placement(pl[a], outlines[a], outlines[b], pose='mirror',
-                                                       cx=S.mirror_center(sp, outlines[a].plane, a)), **keep)
+                                                       cx=S.mirror_center(sp, outlines[a].plane, a),
+                                                       guides=sp.get('guides')), **keep)
         store.put(context, sp)
         PB.replan_source(preparation)
         PLV.leave_edit(context)
@@ -2013,7 +2400,7 @@ class AC9_OT_SimPairPlane(bpy.types.Operator):
         if turned is None:
             if off_center(spec, name):          # the plane is set but the pair laid flat has no center yet
                 return bpy.ops.ac9_cloth_sim.center_align()
-            self.report({'INFO'}, MSG.message("{0}: mirrored that way already", name))
+            self.report({'WARNING'}, MSG.message("{0}: mirrored that way already", name))
             return {'CANCELLED'}
         src = DR.twin_of(sp, turned)
         pl = sp.get('placement', {})
@@ -2024,7 +2411,8 @@ class AC9_OT_SimPairPlane(bpy.types.Operator):
             linked = frozenset((src, turned)) in {frozenset(p) for p in S.linked_twins(sp)}
             pl[turned] = dict(S.mirrored_placement(pl[src], S.Outline(DR.piece(sp, src)), S.Outline(DR.piece(sp, turned)),
                                                    pose='mirror' if linked else pl[turned].get('pose'),
-                                                   cx=S.mirror_center(sp, self.plane, src)), **keep)
+                                                   cx=S.mirror_center(sp, self.plane, src), guides=sp.get('guides')),
+                                            **keep)
         # the garment carried over the turn only when the pair is in its result (a pair Reset or placed after it is
         # made again from its placement below)
         from . import dress as D_
@@ -2052,7 +2440,7 @@ class AC9_OT_SimPairPlane(bpy.types.Operator):
         if not changed:
             if off_center(spec, a):          # the plane is set but the pair laid flat has no center yet
                 return bpy.ops.ac9_cloth_sim.center_align()
-            self.report({'INFO'}, MSG.message("{0}: mirrored that way already", a))
+            self.report({'WARNING'}, MSG.message("{0}: mirrored that way already", a))
             return {'CANCELLED'}
         note = _layout_note(sp, a, b, layout)
         pl = sp.get('placement', {})
@@ -2064,7 +2452,7 @@ class AC9_OT_SimPairPlane(bpy.types.Operator):
             # placed again as a's mirror image, its hand move too (as Mirror Placement): a hand move it had was made
             # for the old plane (a back panel turned over by hand to get it behind)
             pl[b] = S.mirrored_placement(pl[a], S.Outline(DR.piece(sp, a)), S.Outline(DR.piece(sp, b)),
-                                         pose='mirror', cx=S.mirror_center(sp, self.plane, a))
+                                         pose='mirror', cx=S.mirror_center(sp, self.plane, a), guides=sp.get('guides'))
         store.put(context, sp)
         # only the partner is made again: the active side stays as it is (its hand edits kept)
         placed = [n for n in placed if n == b] if a in pl else placed
@@ -2244,6 +2632,46 @@ def set_tilt(context, names, deg=None, turn=0.0):
     for n in lead:
         sp['placement'][n] = with_tilt(sp['placement'][n], deg if deg is not None
                                        else float(sp['placement'][n].get('tilt', 0.0)) + turn)
+    sp['placement'], _ = S.mirror_twins(sp, sources=set(lead))
+    return lead, _remade(context, spec, sp, lead)
+
+
+def flip_flat(flat, gd=None):
+    """A flat frame turned over where it lies (about its +y): the piece's face the other way, seen mirrored. Lying on
+    a face of one of the guides gd (a box's wall): onto the other side of that face too, as a wrapped piece goes to
+    the inside of its cylinder (user 2026-12-11: Flip Over did nothing useful on a box) -- the ground, the body and
+    other surfaces have no other side to go to."""
+    R = np.asarray(flat['R'], float)
+    out = dict(flat, R=[[round(float(v), 6) + 0.0 for v in r] for r in (-R[0], R[1], -R[2])])
+    if gd:
+        from .core import guide_shape as GS
+        o, n = np.asarray(flat['o'], float), R[2] / np.linalg.norm(R[2])
+        fh = GS.ray_face(gd, o, -n, False) or GS.ray_face(gd, o, -n, True)
+        if fh is not None and fh[3] <= FLIP_REACH:
+            out['o'] = [round(float(v), 3) + 0.0 for v in o - 2.0 * fh[3] * n]
+    return out
+
+
+FLIP_REACH = 3.0 * LIFT_FLAT    # mm: a flat piece this near a guide's face lies on it (Flip Over takes it through)
+
+
+def set_flip(context, names):
+    """The placed pieces `names` turned over where they are (Flip Over, user 2026-12-11: a lining made from a copy
+    of the outside, turned over and moved in): a flat piece about its own up line, a wrapped one onto the inside of its
+    guide (its face in) or back out. Their pairs follow. (pieces, report lines), or (None, why)."""
+    spec, lead = _placed_lead(context, names)
+    if not lead:
+        return None, tx("Place the piece first")
+    PLV.leave_edit(context)
+    sp = S.loads(S.dumps(spec))
+    for n in lead:
+        p = sp['placement'][n]
+        if S.is_flat(p):
+            sp['placement'][n] = dict(p, flat=flip_flat(p['flat'], TB.placement_guides(context, sp)))
+        elif S.inside(p):
+            sp['placement'][n] = {k: v for k, v in p.items() if k != 'inside'}
+        else:
+            sp['placement'][n] = dict(p, inside=True)
     sp['placement'], _ = S.mirror_twins(sp, sources=set(lead))
     return lead, _remade(context, spec, sp, lead)
 
@@ -2435,6 +2863,37 @@ class AC9_OT_SimFlipUpDown(bpy.types.Operator):
         return {'FINISHED'}
 
 
+class AC9_OT_SimFlipOver(bpy.types.Operator):
+    """Turn the selected placed pieces over where they are: one laid flat shows its back (on a guide's face it goes to
+    the other side of the face), one round a guide goes onto the inside of it, its face in (a lining), or back out.
+    Their pairs follow"""
+    bl_idname = "ac9_cloth_sim.flip_over"
+    bl_label = "Flip Over"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        spec = store.get(context)[0]
+        if spec is None:
+            return False
+        if _dress_running():
+            cls.poll_message_set(tx("Not while a simulation runs"))
+            return False
+        if not any(n in spec.get('placement', {}) for n in selected_pieces(context)):
+            cls.poll_message_set(tx("Place the piece first"))
+            return False
+        return True
+
+    def execute(self, context):
+        done, r = set_flip(context, selected_pieces(context))
+        if done is None:
+            self.report({'WARNING'}, r)
+            return {'CANCELLED'}
+        self.report({'WARNING'} if r else {'INFO'},
+                    MSG.message("Flipped over: {0}", MSG.join(', ', done)) + MSG.join('', (MSG.message("; ") + x for x in r)))
+        return {'FINISHED'}
+
+
 class AC9_OT_SimFitWrap(bpy.types.Operator):
     """Set Wrap, Bottom of the selected open placed pieces from their pattern: a fan-shaped piece (a flared skirt's panel) rolled into a cone with its top edge level. Their pairs follow"""
     bl_idname = "ac9_cloth_sim.fit_wrap"
@@ -2494,7 +2953,7 @@ class AC9_OT_SimTurnFlat90(bpy.types.Operator):
 
 
 class AC9_OT_SimMoveOutside(bpy.types.Operator):
-    """Keep the selected pieces' shape and move them 8 mm beyond the outermost overlapping cloth, passing through intervening layers. A pair moves with its mirror. Cloth intersections and body penetration at the destination are avoided by moving farther in the same direction. Pieces already outside are not moved"""
+    """Move the selected pieces 8 mm outward, keeping their shape. A pair moves with its mirror. Press again to move them farther. Pieces that land in the body or through other cloth are moved anyway, and said"""
     bl_idname = "ac9_cloth_sim.move_outside"
     bl_label = "Move Outside"
     bl_options = {'REGISTER', 'UNDO'}
@@ -2502,7 +2961,14 @@ class AC9_OT_SimMoveOutside(bpy.types.Operator):
     @classmethod
     def poll(cls, context):
         spec = store.get(context)[0]
-        if spec is None or context.scene.ac9_cloth_sim.body is None or _dress_running():
+        if spec is None:
+            return False
+        # why it is gray, on the Tool tab's button (it shows grayed there, user 2026-12-15)
+        if context.scene.ac9_cloth_sim.body is None:
+            cls.poll_message_set(tx("Set the body first (Body panel)"))
+            return False
+        if _dress_running():
+            cls.poll_message_set(tx("Not while a simulation runs"))
             return False
         if not selected_pieces(context):
             cls.poll_message_set(tx("Select a piece first"))
@@ -2510,29 +2976,26 @@ class AC9_OT_SimMoveOutside(bpy.types.Operator):
         return True
 
     def execute(self, context):
-        from . import outside as OUT
+        from . import outside as OUT, say
         names = selected_pieces(context)
         try:
-            rows, already = OUT.move_selected(context, names)
+            rows = OUT.move_selected(context, names)
         except ValueError as exc:
             overlay.invalidate()
             self.report({'WARNING'}, MSG.exception_message(exc))
             return {'CANCELLED'}
         overlay.invalidate()
-        said = [MSG.message("{0} {1} out (crossings {2} -> 0)", n, U.fmt(context, r['distance']), r.get('cross_before', 0))
-                if not r.get('ring') else MSG.message("{0} left where it is (clear of the cloth)", n) for n, r in rows.items()]
-        said += [MSG.message("{0} is already {1} outside the cloth it overlaps: not moved", n, U.fmt(context, c))
-                 for n, c in already.items()]
-        if not rows:
-            self.report({'INFO'}, MSG.join('; ', said))
-            return {'CANCELLED'}
-        self.report({'INFO'}, MSG.message("Moved outside: {0}", MSG.join('; ', said)))
+        notes = [r['note'] for r in rows.values() if r.get('note')]
+        moved = [MSG.message("{0} {1} out", n, U.fmt(context, r['distance'])) for n, r in rows.items()]
+        self.report({'INFO'}, MSG.message("Moved outside: {0}", MSG.join('; ', moved)))
+        for line in notes:                  # a warning too, and kept in the views until the next press
+            say.caution(self, line)
         return {'FINISHED'}
 
 
 CLASSES = (AC9_OT_SimDetectGuides, AC9_OT_SimPlace, AC9_OT_SimClearPlacement, AC9_OT_SimUnplace, AC9_OT_SimShowPlaced,
            AC9_OT_SimResetPlaced, AC9_OT_SimUnlinkPair, AC9_OT_SimUnpair, AC9_OT_SimPair, AC9_OT_SimSetPose,
-           AC9_OT_SimMirrorPose, AC9_OT_SimSwapSides, AC9_OT_SimFlipUpDown, AC9_OT_SimFitWrap, AC9_OT_SimTurnFlat90, AC9_OT_SimMoveOutside,
+           AC9_OT_SimMirrorPose, AC9_OT_SimSwapSides, AC9_OT_SimFlipUpDown, AC9_OT_SimFlipOver, AC9_OT_SimFitWrap, AC9_OT_SimTurnFlat90, AC9_OT_SimMoveOutside,
            AC9_OT_SimPairPlane, AC9_OT_SimCenterSelect, AC9_OT_SimCenterAlign)
 
 

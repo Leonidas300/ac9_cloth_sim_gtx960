@@ -163,6 +163,9 @@ class Registered(unittest.TestCase):
                              internal='INTERNAL' in getattr(c, 'bl_options', set()),
                              tip='' if callable(tip) else tip,
                              dynamic_tip=callable(tip) or 'description' in vars(c),
+                             # a poll of its own or inherited from a mixin (Blender's base classes have none)
+                             has_poll=any('poll' in vars(k) for k in c.__mro__
+                                          if k.__module__.split('.')[0] not in ('bpy', 'bpy_types', 'builtins')),
                              kind='tool' if is_tool else 'panel' if issubclass(c, bpy.types.Panel)
                              else 'menu' if issubclass(c, bpy.types.Menu) else 'operator',
                              space=getattr(c, 'bl_space_type', '') or '', category=getattr(c, 'bl_category', '') or '',
@@ -238,10 +241,18 @@ def _shown_literals():
         text = p.read_text(encoding='utf-8')
         lines = text.splitlines()
         tree = ast.parse(text)
+        consts = _module_texts(tree)
         for cls in (n for n in ast.walk(tree) if isinstance(n, ast.ClassDef)):   # the parts' "why it is gray"
-            k = sum(isinstance(n, ast.Call) and getattr(n.func, 'attr', '') == 'poll_message_set' for n in ast.walk(cls))
-            if k:
-                CATALOG.part(cls.name, poll_msgs=k)            # kept only for a class that is a part (write)
+            texts, dynamic = [], []
+            for n in ast.walk(cls):
+                if isinstance(n, ast.Call) and getattr(n.func, 'attr', '') == 'poll_message_set' and n.args:
+                    t, d = _reason_texts(n.args[0], consts)
+                    texts += t
+                    dynamic += d
+            for t in texts:
+                CATALOG.see(t, 'poll_message_set', rel, rel)
+            if texts or dynamic:                               # kept only for a class that is a part (write)
+                CATALOG.part(cls.name, poll_texts=list(dict.fromkeys(texts)), poll_dynamic=list(dict.fromkeys(dynamic)))
         for n in ast.walk(tree):
             if not isinstance(n, ast.Call):
                 continue
@@ -252,6 +263,12 @@ def _shown_literals():
                 cand.append((name, n.args[0]))
             if name == 'report' and len(n.args) > 1:
                 cand.append(('report', n.args[1]))
+            # say.py, the upper-left lines: next_step(context, owner, [lines], elsewhere=...), caution(op, line)
+            if name == 'next_step' and len(n.args) > 2 and isinstance(n.args[2], (ast.List, ast.Tuple)):
+                cand += [('next_step', e) for e in n.args[2].elts]
+                cand += [('next_step', kw.value) for kw in n.keywords if kw.arg == 'elsewhere']
+            if name == 'caution' and len(n.args) > 1:
+                cand.append(('caution', n.args[1]))
             if name == 'error' and isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) and f.value.id == 'MSG' and len(n.args) > 1:
                 cand.append(('message-error', n.args[1]))
             for kw in n.keywords:
@@ -286,6 +303,50 @@ def _shown_literals():
                             and re.search(r'[A-Za-z]{2,}\W*\s\W*[A-Za-z]{2,}', v.value)):   # a phrase, not '.tmp'
                         out.append((rel, n.lineno, '+', v.value))
     return list(dict.fromkeys(out))
+
+
+def _module_texts(tree):
+    """Module-level NAME = 'text' (or a parenthesized run of literals): a poll reason kept in a constant."""
+    out = {}
+    for n in tree.body:
+        if (isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name)
+                and isinstance(n.value, ast.Constant) and isinstance(n.value.value, str)):
+            out[n.targets[0].id] = n.value.value
+    return out
+
+
+def _reason_texts(v, consts):
+    """The English a poll_message_set argument shows: (texts, what decides it when the text is made at run time).
+    tx()/rpt() give their first argument, a module constant its text, `a if c else b` both; a function's return value
+    is not followed (named instead)."""
+    if isinstance(v, ast.IfExp):
+        a, b = _reason_texts(v.body, consts), _reason_texts(v.orelse, consts)
+        return a[0] + b[0], a[1] + b[1]
+    if isinstance(v, ast.Call):
+        name = getattr(v.func, 'attr', getattr(v.func, 'id', ''))
+        if name in ('tx', 'rpt') and v.args:
+            return _reason_texts(v.args[0], consts)
+        return [], [ast.unparse(v.func)]
+    if isinstance(v, ast.Constant) and isinstance(v.value, str):
+        return [v.value], []
+    if isinstance(v, ast.Name) and v.id in consts:
+        return [consts[v.id]], []
+    return [], [ast.unparse(v)]
+
+
+# what a poll_message_set may call: tx()/rpt(), and the functions that build a reason from translated parts
+REASON_CALLS = {'tx', 'rpt', 'render', '_already_text'}
+
+
+def _poll_reason_args():
+    """(file:line, argument) of every poll_message_set: each goes through tx()/rpt() (or a function that does), so a
+    gray button's reason shows in Japanese."""
+    out = []
+    for rel, p in _ui_files():
+        for n in ast.walk(ast.parse(p.read_text(encoding='utf-8'))):
+            if isinstance(n, ast.Call) and getattr(n.func, 'attr', '') == 'poll_message_set' and n.args:
+                out.append((f"{rel}:{n.lineno}", n.args[0]))
+    return out
 
 
 # the run log (log()) and the problem record (diagnose mark()) stay English: they are read in bug reports and by the
@@ -332,6 +393,15 @@ class Source(unittest.TestCase):
         field = re.compile(r'\{[^{}]*\}')
         bad = [en[:80] for d in (JA.JA, JA.JA_CTX) for en, ja in d.items()
                if sorted(field.findall(en)) != sorted(field.findall(ja))]
+        self.assertEqual(bad, [])
+
+    def test_poll_reasons_translated(self):
+        """A gray button's reason (poll_message_set) goes through tx()/rpt() or a function that makes the text: a bare
+        string or constant shows English on a Japanese screen."""
+        def ok(v):      # tx()/rpt(), or a function named here that returns translated text
+            return isinstance(v, ast.Call) and getattr(v.func, 'attr', getattr(v.func, 'id', '')) in REASON_CALLS
+        bad = [where for where, a in _poll_reason_args()
+               if not (ok(a) or isinstance(a, ast.IfExp) and ok(a.body) and ok(a.orelse))]
         self.assertEqual(bad, [])
 
     def test_skip_marks_few(self):
@@ -599,6 +669,34 @@ def _scenes():
 
 
 class Drawn(unittest.TestCase):
+    def test_runtime_setup_allows_editing_and_explains_incomplete_preparation(self):
+        from types import SimpleNamespace as NS
+        from ac9_cloth_sim import distribution as runtime, ui
+        keys = ('_CONTRACT_ENABLED', '_VERIFY_PENDING', '_MISSING', '_INSTALLING',
+                '_REPAIR', '_FIRST_PREPARE', '_FIRST_PREPARE_REQUESTED')
+        saved = {key: getattr(runtime, key) for key in keys}
+        try:
+            runtime._CONTRACT_ENABLED = True
+            runtime._VERIFY_PENDING = runtime._MISSING = runtime._INSTALLING = False
+            runtime._FIRST_PREPARE_REQUESTED = False
+            for phase in ('checking', 'loading', 'failed', 'gpu_wait'):
+                runtime._REPAIR = NS(state='validating' if phase == 'checking' else 'ready',
+                                     busy=phase == 'checking', cancellable=False)
+                runtime._FIRST_PREPARE = None if phase == 'checking' else NS(state=phase, busy=phase == 'loading')
+                log = []
+                runtime.draw(Rec(log), bpy.context)
+                ui.draw_solver_preload(Rec(log), bpy.context)
+                if phase == 'loading':
+                    message = runtime.launch_error()
+                    CATALOG.see(message, 'report', 'distribution.py', 'distribution.launch_error')
+                    self.assertFalse(english_left(_iface(message, I.CTX)))
+                for kind, text, ctx, src, translate in log:
+                    shown = _iface(text, ctx) if translate else text
+                    self.assertFalse(english_left(shown), (phase, shown))
+        finally:
+            for key, value in saved.items():
+                setattr(runtime, key, value)
+
     def test_saved_status_before_wrapping(self):
         """Both the main line and expanded log translate saved text; drawing never rewrites scene data."""
         from ac9_cloth_sim import ui
@@ -622,7 +720,7 @@ class Drawn(unittest.TestCase):
                             labels = [text for kind, text, _c, _s, translate in log
                                       if kind == 'label' and not translate]
                             expected = ('Newtonを準備中' if lang == 'ja_JP' else 'Preparing Newton') if brief else (
-                                'この保存形を動かす前に「調整した形に戻す」か「配置した形に戻す」で基準を確定してください'
+                                'この形を動かす前に、「調整した形に戻す」か「配置した形に戻す」を押してください'
                                 if lang == 'ja_JP' else message)
                             self.assertEqual(labels, I.wrap(expected, ui._wrap_width(ctx)))
                             self.assertEqual(props.dress_status, stored)
@@ -630,7 +728,7 @@ class Drawn(unittest.TestCase):
                         ui.draw_run_log(Rec(log), ctx)
                         labels = [text for kind, text, _c, _s, translate in log
                                   if kind == 'label' and not translate]
-                        expected = ('この保存形を動かす前に「調整した形に戻す」か「配置した形に戻す」で基準を確定してください'
+                        expected = ('この形を動かす前に、「調整した形に戻す」か「配置した形に戻す」を押してください'
                                     if lang == 'ja_JP' else message)
                         self.assertEqual(labels, I.wrap(expected, ui._wrap_width(ctx)))
                         self.assertEqual(props.dress_status, stored)

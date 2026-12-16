@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "version": "0.6.1",
+  "version": "0.7.0",
   "channel": "preview",
   "distribution": "split",
   "required_packages": [

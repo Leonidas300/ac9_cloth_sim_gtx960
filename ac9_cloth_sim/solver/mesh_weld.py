@@ -43,7 +43,7 @@ def weld_index(co, tol=TOL_MM):
 def open_faces(co, tri, tol=TOL_MM):
     """(len(tri),) bool: the triangles with a corner on an open edge (an edge of one triangle only), the edges taken
     by place. The run's start check and Diagnose leave these out of the inside-the-body test: next to a hole (a
-    cropped body, the arms left out) the nearest face's normal says inside for cloth that is outside."""
+    cropped body) the nearest face's normal says inside for cloth that is outside."""
     tri = np.asarray(tri, np.int64)
     if not len(tri):
         return np.zeros(0, bool)

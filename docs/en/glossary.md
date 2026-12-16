@@ -20,7 +20,7 @@ Terms used in the interface and this guide. Japanese equivalents are collected h
 | **Notches** (合印) | Marks (notches) for the positions to be sewn together. |
 | Dart (ダーツ) | A triangular cut running from the outline toward the inside. The legs are sewn together. |
 | **Slash and Spread** (切り開き) | An operation that cuts a piece open along an internal line and spreads it (flare, gathers). |
-| **Pair** (ペア) | Two pieces that are left-right symmetric. When you fix one, the other is fixed in a mirrored shape. |
+| **Pair** (ペア) | Two pieces paired together. You can link pattern shape and 3D placement independently. |
 | **Fold** (折り) | Making the cloth into a folded shape at an internal line. You set mountain or valley fold and the angle. |
 | Piece Roles | Experimental labels used by Phase Sim. Not required for normal Simulate. [Details](features/roles.md) |
 
@@ -29,17 +29,18 @@ Terms used in the interface and this guide. Japanese equivalents are collected h
 | Term | Meaning |
 |---|---|
 | **Body** (ボディ) | The avatar body mesh the garment is dressed on. |
-| Guide (ガイド) | Cylinders fitted over the torso, neck, arms, and legs of the body. They are the reference for placing pieces. Made automatically when there is a garment and a body; **Detect** in the **Body** panel makes them again. |
+| Guide (ガイド) | A reference for placing pieces. With a garment and body present, cylindrical guides are generated around the torso, neck, arms and legs. Use **Rebuild Auto Guides** in the **Body** panel to recreate them. [Manually added guides](features/body-and-guides.md#add-guides) can also be boxes. |
 | Flat pattern (平らな型紙) | The pieces laid out on the floor. The shape right after loading or drawing. |
 | Placed Shape (配置した形) | The reference shape made by **3D Placement** on a guide or flat target, before free hand moves and vertex edits. |
 | Adjusted Shape (調整した形) | The shape after hand moves, vertex edits, folds, and other preparation. Without adjustments, it coincides with the Placed Shape. |
-| Dressed garment (結果の「**AC9 Garment**」, AC9 衣服全体) | The garment after dressing (the object `AC9_Garment_<garment name>`). It appears in the result of **AC9 Garment**. |
+| Dressed garment (着装した服) | The garment after dressing (the object `AC9_Garment_<garment name>`). It appears in the result of **AC9 Garment**. |
 | Simulation (シミュレーション) | The physics calculation of cloth motion. It is computed with NVIDIA's Newton. |
 | Self-contact (自己接触) | Contact between cloth surfaces, including different areas or pieces of the same garment. It is distinct from contact with the body or collision objects. |
-| Phase (段) | One section within **Simulate**. It goes through the phases in order, such as a phase that closes the seams and a phase that applies gravity to drape the cloth. |
+| Phase (段) | One stage of the experimental **Phase Sim** workflow. Stages run in sequence, such as a phase that closes the seams and a phase that applies gravity to drape the cloth. |
 | Frame (フレーム) | One image of the simulation's shape. You can play them back in the Timeline. They are kept when **Keep Simulate Frames** is on, in a folder next to the saved .blend. |
 | Piece state (ピースの状態) | **Active**, **Freeze**, **Off**. They decide whether a piece moves, whether it collides with other cloth, and whether its seams are used. |
-| Obstacle (**Collision**, 障害物) | Something the cloth collides with but that doesn't move. Other garments that have finished dressing automatically become obstacles. |
+| [Pins](features/pins.md) (ピン) | Paint part of a piece to hold that area in place during simulation. |
+| **Collision** (コリジョン) | A stationary object that cloth can touch. For using a different garment as a collision object, see [layering (untested)](features/pieces.md#layering). |
 
 ## Fabric
 

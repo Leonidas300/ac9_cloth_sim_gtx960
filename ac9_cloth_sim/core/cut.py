@@ -531,6 +531,8 @@ def cut(spec, name, line_id, twins=True):
     for key in ('folds', 'placement', 'buttons', 'tacks'):
         if key in spec:
             planned[key] = copy.deepcopy(spec[key])
+    # a line from the center line to the outline and its mirror image: one cut from outline to outline
+    line_id = D.join_axis_halves(planned, name, line_id, twins=twins)
     result = _cut_mutating(planned, name, line_id, twins=twins)
     spec.update(planned)
     return result

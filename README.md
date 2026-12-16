@@ -6,22 +6,22 @@ Blender の中で、2D の型紙と 3D の服を行き来しながら服を作�
 型紙を描いて縫い合わせ、アバターに着せて、物理シミュレーションでシルエットやドレープを確かめます。
 手持ちの型紙（BOM.xml・DXF）や、UV シーム付きのメッシュから始めることもできます。
 
-**[説明書（日本語）](https://openfashion-labs.github.io/ac9_cloth_sim/ja/) · [User guide (English)](https://openfashion-labs.github.io/ac9_cloth_sim/)**
+**[ドキュメント（日本語）](https://openfashion-labs.github.io/ac9_cloth_sim/ja/) · [User guide (English)](https://openfashion-labs.github.io/ac9_cloth_sim/)**
 
 ## 動作環境・開発状況
 
-Windows 64ビット / Blender 5.2 / NVIDIA GeForce RTX 20・30・40・50シリーズ。
-詳しい対応条件やGPUの確認範囲は、説明書をご覧ください。
+Windows 64ビット / Blender 5.2（5.2.3 以降をお勧めします） / NVIDIA GeForce RTX 20・30・40・50シリーズ。
+詳しい対応条件やGPUの確認範囲は、ドキュメントをご覧ください。
 
-現在はα版です。機能・操作は今後変わります。保存した.blendが次の版で開けない場合があります。
+現在はα版です。機能・操作は今後変わります。保存した.blendが次のバージョンで開けない場合があります。
 
 ## インストール
 
-**[インストールの手順（説明書）](https://openfashion-labs.github.io/ac9_cloth_sim/ja/installation/)** — [インストール用リンク](https://openfashion-labs.github.io/ac9_cloth_sim/ja/installation/)のボタンを Blender へドラッグ＆ドロップして入れます。初めての手順・物理エンジンの入れ方・ZIP から手動で入れる方法は、説明書にまとめています。
+**[インストールの手順（ドキュメント）](https://openfashion-labs.github.io/ac9_cloth_sim/ja/installation/)** — [インストール用リンク](https://openfashion-labs.github.io/ac9_cloth_sim/ja/installation/)のボタンを Blender へドラッグ＆ドロップして入れます。初めての手順・物理エンジンの入れ方・ZIP から手動で入れる方法は、ドキュメントにまとめています。
 
 ## 困ったとき
 
-使い方とトラブル対処は説明書へ。不具合は[Issues](https://github.com/openfashion-labs/ac9_cloth_sim/issues)へご報告ください。
+使い方とトラブル対処はドキュメントへ。不具合は[Issues](https://github.com/openfashion-labs/ac9_cloth_sim/issues)へご報告ください。
 
 ## ライセンス
 

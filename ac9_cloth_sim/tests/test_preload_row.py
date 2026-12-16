@@ -32,6 +32,17 @@ class Layout:
 
 try:
     orig = D.solver_preload_status
+    from ac9_cloth_sim import distribution as runtime
+    initial_state = runtime.initial_prepare_state
+    try:
+        for state in ('loading', 'failed', 'gpu_wait'):
+            runtime.initial_prepare_state = lambda state=state: state
+            lay = Layout()
+            UI.draw_solver_preload(lay, bpy.context, running=False)
+            assert len(lay.calls) == 1 and lay.calls[0][0] == 'label', (state, lay.calls)
+            R['rows']['initial ' + state] = lay.calls
+    finally:
+        runtime.initial_prepare_state = initial_state
     for state in ('waiting', 'loading', 'ready', 'failed', 'gpu_wait', 'idle', 'disabled'):
         for running in (False,):
             D.solver_preload_status = lambda s=state: dict(state=s, completed=0, total=4, phase='imports')

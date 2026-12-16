@@ -82,6 +82,8 @@ class DisplayLayoutOwners(unittest.TestCase):
         bpy.context.scene.ac9_cloth_sim.sync_pending = False
         self.old = S.new_spec('LayoutFixture')
         self.old['pieces'] = [piece([[0., 0.], [100., 0.], [100., 100.], [0., 100.]])]
+        # placed, as every piece of a dressed garment is: a piece with no placement is not drawn from the result
+        self.old['placement'] = {'P': {'guide': S.FLAT, 'flat': {'o': [0, 0, 100], 'R': np.eye(3).tolist()}, 'anchor': [0, 0]}}
         self.old['pieces'][0]['notches'] = [{'id': 'N', 'edge': 'E0', 't': .5}]
         self.old['seams'] = [{'id': 'S', 'a': {'piece': 'P', 'from': ['E0', 0.], 'to': ['E0', 1.], 'dir': 1},
                                'b': {'piece': 'P', 'from': ['E2', 0.], 'to': ['E2', 1.], 'dir': 1}}]
@@ -186,6 +188,7 @@ class DisplayLayoutOwners(unittest.TestCase):
                 for e in q['edges']:
                     e['pts'] = (np.asarray(e['pts'])+[200., 0.]).tolist()
                 old['pieces'].append(q)
+                old['placement']['Q'] = copy.deepcopy(old['placement']['P'])
                 current = copy.deepcopy(old)
                 current['seams'][0]['b']['piece'] = target
                 other = copy.deepcopy(old['seams'][0]);other['id'] = 'Unchanged'

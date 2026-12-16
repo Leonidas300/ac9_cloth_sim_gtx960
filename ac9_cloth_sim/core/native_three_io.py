@@ -28,7 +28,8 @@ class FrontendRuntime:
                 temporary.unlink()
 
     def path(self, name):
-        if name not in ('live.npy', 'progress.txt', 'grab.json', 'params.json', 'held.json'):
+        if name not in ('live.npy', 'progress.txt', 'grab.json', 'params.json', 'held.json',
+                        'pin_move.json', 'pin_state.json'):      # painted pins moved in Live (pin_live)
             raise ValueError('Unknown Native live I/O file')
         return str(io_path(self.owner.directory / name))
 

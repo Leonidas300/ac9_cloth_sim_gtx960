@@ -20,6 +20,8 @@ Open **Lists > Seams** in the sidebar. Each row is one seam, with lengths for bo
 
 ![The seam list and the lengths of both sides](../img/fg_lists_seams.png)
 
+Look at the second row from the bottom. On the right, a slash separates the two lengths, followed by their difference.
+
 | List icon | Meaning |
 |---|---|
 | Warning | Needs checking |
@@ -33,7 +35,7 @@ For a warned seam, check its partner and section before pressing **Confirm** to 
 
 ## Add one seam {#add-seam}
 
-1. Choose **Add Seam** in the Pattern panel or toolbar.
+1. In the toolbar, press and hold **Edit Seams** and choose **Add Seam** (it is also under **Tools** in the **Pattern** panel).
 2. Choose a selection mode in the **Tool Header** at the top of the view.
 
 | Mode | How to select |
@@ -57,6 +59,10 @@ Use **Add M:N** when one or both sides need multiple edges or sections. Selectio
 3. Add B's edges or sections and press **Enter** to confirm.
 
 The joined lengths are divided proportionally into a group of one-to-one seams.
+
+[![Join two edges on side A to three on side B, creating four seam pairs](../../ja/img/many-seam.gif)](../../ja/img/many-seam.gif)
+
+Select two edges on side A and press Enter, then select three on side B and press Enter to confirm.
 
 ## Edit a section or partner {#edit-seam}
 

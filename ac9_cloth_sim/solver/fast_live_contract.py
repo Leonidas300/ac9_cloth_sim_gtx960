@@ -12,7 +12,7 @@ class ContractError(ValueError):
         super().__init__(message_key.format(*message_args))
 
 # 2 (Accurate): the fabric's bending hysteresis (bend_fric2, solved 'after' the substep) is carried along; cloth-cloth
-# contact (self_contact) stays on; the piece Layer and the fold Layers (one layer, dependent points in the correction)
+# contact (self_contact) stays on; the piece Layer and Merge Fold (one layer, dependent points in the correction)
 # run; Inactive, Attach and seam paths run; fold / elastic changes, grab through cloth and the smooth brush work
 # while Live runs; the correction's CG relative tolerance is 1e-3 (linear_tol). A version 1 job's saved state no longer
 # matches the contract, so Continue / Live rebuilds from the shown shape with one line (live_resume.prepare).
@@ -29,7 +29,7 @@ ghost_pieces weld'''.split()
 
 def _test_supported():
     # Supported on the Accurate path, each on by default (AC9_TEST_<name>=0 turns it off, for tests only):
-    # FAST_LAYERS the piece Layer and the fold Layers (one layer); FAST_E5 Inactive, Attach and seam paths
+    # FAST_LAYERS the piece Layer and Merge Fold (one layer); FAST_E5 Inactive, Attach and seam paths
     keys = ('layers', 'one_layer') if (os.environ.get('AC9_TEST_FAST_LAYERS', '1') != '0') else ()
     if (os.environ.get('AC9_TEST_FAST_E5', '1') != '0'):
         keys += ('ghost_pieces', 'attach', 'seam_paths')
@@ -68,7 +68,7 @@ def preflight(spec, settings):
     # fold's Layers (AC9 Internal Line) were mistaken for each other (user 2026-11-02).
     off = 'or turn off AC9 Fast Live'
     _check_override(settings.get('cfg_override'))
-    layers = 'layers' in _test_supported()   # the piece Layer and the fold Layers run on the Accurate path
+    layers = 'layers' in _test_supported()   # the piece Layer and Merge Fold run on the Accurate path
     layered = [p.get('name', '?') for p in spec.get('pieces', [])
                if not layers and p.get('enabled', True) and p.get('layer', 0)]
     if layered:
@@ -78,7 +78,7 @@ def preflight(spec, settings):
     one = [f"{f.get('piece', '?')} {f.get('line', '?')}" for f in spec.get('folds', [])
            if not layers and f.get('layers') in ('A', 'B')]
     if one:
-        raise ContractError('AC9 Fast Live: fold Layers (AC9 Internal Line) is A only / B only on {0}. Set it to Both, or turn off AC9 Fast Live' ,_names(one))
+        raise ContractError("AC9 Fast Live: Merge Fold (AC9 Internal Line) is on for {0}. Set it to Don't Merge, or turn off AC9 Fast Live" ,_names(one))
     if settings.get('fold_bake'):
         baked = [str(pl).replace('|', ' ') for pl in settings['fold_bake']]
         raise ContractError('AC9 Fast Live: the preset takes folds out of the simulation (fold_bake: {0}). Use a preset without it, or turn off AC9 Fast Live' ,_names(baked))

@@ -16,7 +16,7 @@ sidebar_position: 2
 **[Open the Installation links](installation.md)**
 
 1. Open Blender 5.2 and allow online access in Preferences.
-2. Drag the add-on's button from that page into Blender.
+2. Drag the add-on's button from that page into Blender. With several Blender versions installed, drop it on the 5.2 window (earlier versions do not accept it; see [Troubleshooting](troubleshooting.md#blender-version)).
 3. If the repository is unknown, confirm adding it, then drag the same button again.
 4. Install the add-on. In its preferences, use **Install Runtime** to add the compatible Runtime (Newton/Warp). Both are required on the first installation.
 5. Later updates appear in Blender's extensions screen. Add-on updates reuse the Runtime if its compatible version has not changed. Existing all-in-one installations are not migrated automatically.
@@ -25,9 +25,11 @@ sidebar_position: 2
 
 After installing the main add-on, open AC9 Cloth Sim under Preferences > Add-ons and press **Install Runtime**. This installs the compatible physics engine from the main add-on's repository.
 
+While the installed engine is being checked, you can close Preferences and begin creating patterns and placing pieces. With simulation fast startup enabled, initial compute preparation follows the check. A blue initial-preparation message and elapsed time appear in the pattern and 3D views, and Simulate is unavailable until preparation finishes. The blue message then disappears and the usual Simulate controls become available again.
+
 ### Install manually from a ZIP
 
-1. Use Blender **5.2**; the distributed version does not install on earlier Blender versions.
+1. Use Blender **5.2** (any 5.2.x); the distributed version does not install on earlier Blender versions.
 2. Download the all-in-one ZIP (`ac9_cloth_sim-<version>-full.zip`) from the Assets of the [latest Release](https://github.com/openfashion-labs/ac9_cloth_sim/releases/latest). **Do not extract it**. A manual installation does not receive updates automatically.
 3. Open Edit → Preferences → Add-ons.
 4. Choose **Install from Disk…** from the **∨** menu at the top right, select the ZIP, and install it.
@@ -42,7 +44,8 @@ After installing the main add-on, open AC9 Cloth Sim under Preferences > Add-ons
 
 ## System requirements and GPU verification
 
-- Windows 64-bit, Blender 5.2, about 1 GB free disk space. Mac is not supported.
+- Windows 64-bit, Blender 5.2 (any 5.2.x), about 1 GB free disk space. Mac is not supported.
+- Blender 5.2.3 or later is recommended. In 5.2.0–5.2.2, a Blender bug can make "Update All" in Blender's Extensions remove the Runtime's physics engine files. AC9 Cloth Sim then restores them by itself and tells you when it is done (this takes a moment).
 - GPU programs have been checked to build for NVIDIA GeForce RTX 20, 30, 40 and 50 series. Actual hardware testing used RTX 50 series.
 - Non-RTX NVIDIA GPUs such as GTX 10 and 16 series, and non-NVIDIA GPUs, are outside the supported scope. Non-RTX operation is untested.
 - Use current drivers. An old driver triggers an update notice at simulation start; update through NVIDIA App or NVIDIA's official site.

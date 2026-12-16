@@ -369,9 +369,19 @@ class AC9_OT_SilhouettePosition(bpy.types.Operator):
     @classmethod
     def poll(cls, context):
         p = getattr(context.scene, 'ac9_cloth_sim', None)
-        return bool(_active is None and p and _eye(p) and
-                    (p.show_silhouette_avatar or p.show_silhouette_collisions) and pattern_view(context)
-                    and any(sources(context)))
+        if _active is not None:
+            cls.poll_message_set(tx("The silhouettes are being moved"))
+            return False
+        if not (p and _eye(p) and (p.show_silhouette_avatar or p.show_silhouette_collisions)):
+            cls.poll_message_set(tx("Show a silhouette in Overlays first"))
+            return False
+        if not pattern_view(context):
+            cls.poll_message_set(tx("Use the pattern view to move silhouettes"))
+            return False
+        if not any(sources(context)):
+            cls.poll_message_set(tx("No avatar or collision to show as a silhouette"))
+            return False
+        return True
 
     def invoke(self, context, event):
         global _active
@@ -385,7 +395,8 @@ class AC9_OT_SilhouettePosition(bpy.types.Operator):
         _active = {'area': context.area.as_pointer(), 'pos': None,
                    'window': context.window, 'owner_area': context.area}
         context.window.cursor_modal_set('CROSSHAIR')
-        context.area.header_text_set(tx('Click to place silhouettes; Esc cancels'))
+        from . import say
+        say.next_step(context, self, ['Click to place silhouettes; Esc cancels'])
         context.window_manager.modal_handler_add(self)
         return {'RUNNING_MODAL'}
 
@@ -396,6 +407,11 @@ class AC9_OT_SilhouettePosition(bpy.types.Operator):
             self._window.cursor_modal_restore()
             self._area.header_text_set(None)
             self._area.tag_redraw()
+        except ReferenceError:
+            pass
+        try:
+            from . import say
+            say.clear(self)
         except ReferenceError:
             pass
 

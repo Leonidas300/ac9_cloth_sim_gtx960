@@ -109,6 +109,10 @@ def _wrap_execute(fn, cls):
     def execute(self, context):
         start, result = _begin(), None
         try:
+            if len(_stack) == 1:
+                from . import focus, work_mode
+                work_mode.done_first(self, context, cls)
+                focus.finish_first(self, context, cls)     # painting pins: finished first too (owner 12/15)
             _pattern_preflight(context, cls)
             result = fn(self, context)
             if (result is not None and 'RUNNING_MODAL' in result
@@ -130,6 +134,16 @@ def _wrap_invoke(fn, cls):
     def invoke(self, context, event):
         start, result = _begin(), None
         try:
+            if len(_stack) == 1:
+                # the work mode first (work_mode.py): while editing guides a tool's key may pick a guide, go to
+                # Blender, or remove / copy the picked guide instead of running this operator
+                from . import work_mode
+                result = work_mode.take(self, context, event, cls)
+                if result is not None:
+                    return result
+                work_mode.done_first(self, context, cls)
+                from . import focus
+                focus.finish_first(self, context, cls)     # painting pins: finished first too (owner 12/15)
             _pattern_preflight(context, cls)
             result = fn(self, context, event)
             if result is not None and 'RUNNING_MODAL' in result:
@@ -151,6 +165,12 @@ def _pattern_error():
     return PatternIntegrityError
 
 
+# These change selection/focus only. UNDO does not imply that an operator edits the pattern document.
+INSPECTION = frozenset({'select_garment', 'invert_piece_selection', 'select_piece', 'button_select',
+                        'measure_select', 'fabric_select', 'interlining_select', 'seam_list_pick',
+                        'pick_seam', 'pick_piece_under', 'select_all_pieces', 'collider_select'})
+
+
 def _pattern_preflight(context, cls):
     """Before the first side effect, not merely before the eventual Text write.
 
@@ -159,13 +179,11 @@ def _pattern_preflight(context, cls):
     """
     if len(_stack) > 1 or 'UNDO' not in getattr(cls, 'bl_options', ()):
         return
-    # These change selection/focus only. UNDO does not imply that an operator edits the pattern document.
-    inspection = {'select_garment', 'invert_piece_selection', 'select_piece', 'button_select',
-                  'measure_select', 'fabric_select', 'interlining_select', 'seam_list_pick',
-                  'pick_seam', 'pick_piece_under', 'select_all_pieces', 'collider_select'}
     name = getattr(cls, 'bl_idname', '').removeprefix('ac9_cloth_sim.')
-    if name in inspection:
+    if name in INSPECTION:
         return
+    if name in ('pin_paint', 'pin_clear'):
+        return  # painted pins (a test feature) write vertex groups on the garment / placed objects, never the pattern
     if name == 'restore_pieces':
         return  # This operation has its own non-destructive restore_plan before staging any replacement.
     if name == 'switch_garment':
@@ -196,11 +214,19 @@ def _wrap_modal(fn, cls):
     return modal
 
 
+def _invoke_runs_execute(self, context, event):
+    return self.execute(context)
+
+
 def install(modules):
+    from . import work_mode
     for mod in modules:
         for cls in list(vars(mod).values()):
             if not (isinstance(cls, type) and cls.__module__ == mod.__name__ and issubclass(cls, bpy.types.Operator)):
                 continue
+            if getattr(cls, 'invoke', None) is None and work_mode.what(cls) != work_mode.RUN:
+                # a key the work mode may take: Blender calls invoke (with the event) only when there is one
+                cls.invoke = _invoke_runs_execute
             for name, wrap in (('execute', _wrap_execute), ('invoke', _wrap_invoke), ('modal', _wrap_modal)):
                 fn = getattr(cls, name, None)           # also one inherited from a mix-in
                 if fn is None or getattr(fn, '_ac9_guard', False):

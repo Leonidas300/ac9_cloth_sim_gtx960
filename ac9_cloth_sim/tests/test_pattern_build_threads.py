@@ -44,6 +44,20 @@ class ThreadedBuildTests(unittest.TestCase):
         t.start(); t.join()
         self.assertSame(main, out['pat'])
 
+    def test_a_moved_piece_reads_its_points_shifted_and_a_piece_made_again_gets_the_same(self):
+        Vb = np.array([[0., 0.], [180., 0.], [180., 240.], [0., 240.]]) + [17.3, 41.9]
+        none, ca = np.zeros((0, 2)), np.zeros((0, 2), np.int64)
+        made, cnt, hit = PB._interior_cached(Vb, none, ca, [], 6.)
+        self.assertFalse(hit)
+        self.assertTrue(np.array_equal(made, PB._interior(Vb, none, ca, [], 6.)[0]))   # made where it is, as before
+        again, _, hit = PB._interior_cached(Vb, none, ca, [], 6.)
+        self.assertTrue(hit)
+        self.assertLess(np.abs(again - made).max(), 1e-9)
+        moved, cnt2, hit = PB._interior_cached(Vb + [412.7, -88.1], none, ca, [], 6.)   # a copy beside it
+        self.assertTrue(hit)
+        self.assertEqual(cnt2, cnt)
+        self.assertLess(np.abs(moved - (made + [412.7, -88.1])).max(), 1e-9)
+
     def test_two_threads_at_once(self):
         ref = {w: PB.build(spec(w), 6.)[0] for w in (170., 190.)}
         PB._INTERIOR.clear()

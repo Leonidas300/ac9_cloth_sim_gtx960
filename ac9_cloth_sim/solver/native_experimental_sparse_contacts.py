@@ -13,7 +13,7 @@ def add_color(mask: wp.uint32, color: int):
         return wp.uint32(0xFFFFFFFF)
     return mask | (wp.uint32(1) << wp.uint32(color))
 
-@wp.kernel(enable_backward=False)
+@wp.kernel(enable_backward=False, module="unique")
 def build(info_array:wp.array[TriMeshCollisionInfo],tri:wp.array2d[int],edge:wp.array2d[int],colors:wp.array[int],ncolors:int,capacity:int,indices:wp.array[int],counts:wp.array[int]):
     primitive=wp.tid();info=info_array[0];mask=wp.uint32(0)
     if primitive<info.edge_colliding_edges_buffer_sizes.shape[0]:

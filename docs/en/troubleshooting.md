@@ -23,7 +23,7 @@ sidebar_position: 7
 
 ## Operations that can't be undone, and cautions
 
-- **Back to Adjusted Shape** (with nothing selected): Removes the result of the whole garment. A confirmation appears. You can undo with Ctrl+Z.
+- **Back to Adjusted Shape** (with nothing selected, under **AC9 Garment > Actions** in the Properties editor): Removes the result of the whole garment. A confirmation appears. You can undo with Ctrl+Z.
 - **Simulate**: It does not stop until you press **Stop** or **Esc**. Which frames are kept depends on the [Keep Simulate Frames setting](features/run.md#recording-progress).
 - **Delete Frames**: The frames you deleted can't be restored.
 - **Simulate** (from the second time), **To AC9 Cloth Retopo**, and **Measure Garment**: While frames are being played back, all of them use the frame shown on screen. Check the Timeline position before pressing.
@@ -42,9 +42,9 @@ Below is the same view before and after deliberately stretching the front panel 
 | Symptom | What to check first | Next step |
 |---|---|---|
 | Runtime is missing or asks for Newton Python | For a distributed installation, normally leave the Python field empty and restart Blender | Follow [Runtime installation and repair](install.md#runtime), rather than selecting a development Python |
-| **Simulate** is gray | Is a body selected in the **Body** panel? Does it show the number of guides? | Select the body; if there are no guides, press **Detect**. |
+| **Simulate** is gray | Is a body selected in the **Body** panel? Does it show the number of guides? | Select the body; if there are no guides, press **Rebuild Auto Guides**. |
 | "○ unplaced pieces are excluded from the calculation" appears | There are pieces not yet placed in 3D. | It can calculate with only the placed pieces. To include the unplaced pieces in the calculation, place them with **3D Placement**. |
-| **Detect** shows "upright, facing -Y?" | The orientation and pose of the avatar | Use a body that stands upright and faces -Y. |
+| **Rebuild Auto Guides** shows "upright, facing -Y?" | The orientation and pose of the avatar | Use a body that stands upright and faces -Y. |
 | The **From Mesh** button can't be pressed | Is a body selected in **Body**? Is the garment mesh in the **Mesh** field (or, with it empty, active)? | Select the body, and put the garment mesh in the **Mesh** field with the eyedropper. |
 | **Fix This Frame** doesn't appear | Are frames being played back? | When there are no frames, you can select the garment and sculpt directly without pressing it. If there is no result, dress it with **Simulate**. |
 | BOM seams are attached to the piece itself or to pieces of another garment | Several pieces share the BOM's numbers (a project gathering several garments, or parts brought in from other files). The garment group lines in **Setup** (orange means an uncertain split). | Export the garment as FBX with the BOM, put it in the BOM's folder as the only FBX and import again, or read it with **Add FBX** in the BOM box. Without an FBX, delete or switch off the wrong seams in **Edit Seams** and sew with **Add Seam**. |
@@ -55,7 +55,7 @@ Below is the same view before and after deliberately stretching the front panel 
 | After fixing the pattern, an error such as "changed outside the drafting tools" appears | If you change the pattern data directly as JSON, it can't be carried to the garment. | Fix it with the pattern tools, or do **Back to Adjusted Shape** and dress again. |
 | After swapping a seam, the cloth was pulled in | A swapped spot is treated as newly sewn. | This is normal. Run **Simulate** next. |
 | The collar flips over, or the joints twist | The placement, and the fields of **AC9 Piece** (such as **Ends**) | Check the placement and those fields. To fix it yourself, press **Fix This Frame** (if frames are playing) and then sculpt. |
-| The garment collapses from the start (falls to the waist) | Stop with **Esc** and check which phase it is | Check the direction of the seams (**Reverse Direction**) and the placement. |
+| The garment collapses from the start (falls to the waist) | Stop with **Esc** and check which piece collapses first | Check the direction of the seams (**Reverse Direction**) and the placement. |
 | The result differs from run to run | Results can vary. | For obvious collapse or twists, check seams and placement first. |
 | The shape of the result isn't saved | The `Shape:` line of **Result** in **AC9 Garment** | Save the .blend (Ctrl+S). |
 | Pulling the inside of a piece with **Edit Pieces** doesn't move the piece | Moving a whole piece is a different tool. | Switch to **Whole Pieces**. |
@@ -63,7 +63,11 @@ Below is the same view before and after deliberately stretching the front panel 
 | I can't make a shape into a hole (**Convert to Hole** refuses) | Is the shape closed? Does it touch the outline? Does it overlap another hole? Does it have a fold or elastic? | Move the shape away from the outline, and remove any fold or elastic. |
 | The wording on screen differs from this guide | Check the guide version and whether the add-on was updated without restarting. | Confirm the version and restart after an update; if it persists, note the screen and error. |
 
-## Reporting a problem
+## "doesn't meet the minimum supported version" and it does not install {#blender-version}
+
+"This Blender version (X) doesn't meet the minimum supported version (5.2.0)" comes from Blender: X is the version of the Blender that received the button or ZIP. If X is earlier than 5.2, that version does not accept it. Open Blender 5.2 (any 5.2.x) and drop it on that window again. With several Blender versions installed, check in Help → About Blender that the one your shortcut or taskbar opens is 5.2.
+
+## Reporting a problem {#report}
 
 If a problem occurs, note what you did, what you expected, what actually happened, and any error shown on screen.
 
@@ -73,7 +77,7 @@ For missing frame playback, check the [Keep Simulate Frames setting and range](f
 
 | Symptom | Next check |
 |---|---|
-| A short click does not place a piece | Press and drag from a guide, then release at the placement location |
+| A click in 3D Placement does not place a piece | Select the piece in the pattern view first (placing deselects it). Click a placed piece in 3D to select it again |
 | Initial preparation seems long | Watch the status under AC9 Run in the Properties editor; do not repeatedly press Start while preparation is progressing |
 | Unsupported GPU, driver or GPU memory message | Check [requirements](install.md), follow the displayed driver advice, close unnecessary GPU applications and consider disabling [Fast Simulation Start](preferences.md#fast-start-setting) for low memory |
 | Seams stay open or the garment falls through the body | Stop and check seam partners/enabled states, placement and the Body assignment. See Run for gravity switching if sleeves or ribs fall before sewing |

@@ -378,7 +378,7 @@ class AC9_OT_SimSettle(bpy.types.Operator):
             if Y is None:
                 self.report({'WARNING'}, num)
                 continue
-            why = PS.write_shape(ob, pat[f"V{i}"], tris[i], Y)
+            why = PS.write_shape(ob, pat[f"V{i}"], tris[i], Y, spec=spec)
             if why:
                 self.report({'WARNING'}, why)
                 continue

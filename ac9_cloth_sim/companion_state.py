@@ -21,7 +21,7 @@ def _text(value):
 
 def preparation(context, spec):
     """Read-only subset of START prerequisites, not a solver or mesh preflight."""
-    from .core import presets, spec as S
+    from .core import guide_kind as GK, presets, spec as S
     from . import ui
     import bpy
     props = context.scene.ac9_cloth_sim
@@ -53,7 +53,9 @@ def preparation(context, spec):
         counts = dict(total=len(pieces), enabled=len(enabled), disabled=len(pieces)-len(enabled),
                       enabled_placed=len(enabled)-len(missing), enabled_unplaced=len(missing))
         # pieces laid flat need neither (user 2026-11-10); round a guide, the guide
-        flat = any(S.is_flat(p) for p in placed.values())
+        flat = any(S.is_flat(p) or (p.get('guide') in effective.get('guides', {})
+                                    and not GK.attached(p['guide'], effective['guides'][p['guide']]))
+                   for p in placed.values())
         blockers = ([] if flat else ([ 'body' ] if not body else []) + ([ 'guides' ] if not guides else []))
         if not enabled: blockers.append('no_enabled_pieces')
         if missing: blockers.append('unplaced_pieces')

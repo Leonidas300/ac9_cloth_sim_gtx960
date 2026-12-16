@@ -11,7 +11,7 @@ Retopo measures is then 1), Basis = the drape, 'UVMap_Flattened' = the flat patt
 from . import messages as MSG
 import json
 import os
-from .i18n import rpt
+from .i18n import rpt, tx
 from . import units as U
 
 import bpy
@@ -201,7 +201,10 @@ class AC9_OT_SimExportRetopo(bpy.types.Operator):
     @classmethod
     def poll(cls, context):
         ob = _garment(context)
-        return ob is not None and D.job_of(ob) is not None
+        if ob is None or D.job_of(ob) is None:
+            cls.poll_message_set(tx("Simulate the garment first"))
+            return False
+        return True
 
     def execute(self, context):
         try:

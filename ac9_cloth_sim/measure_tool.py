@@ -17,6 +17,7 @@ import hashlib
 import json
 from pathlib import Path
 from .core import overlay_policy as OP
+from .core import guide_kind as GK
 from .i18n import CTX, rpt, tx
 
 import blf
@@ -357,7 +358,7 @@ def _plane_normal(cache, p, mode):
         d = p - o
         h = d @ ez
         rad = np.linalg.norm(d - h * ez)
-        if name.startswith('arm'):
+        if GK.kind(name, g) == 'arm':
             hs = (np.asarray(g['o'], float) - o) @ ez
             if h > hs + 0.5 * g['r']:                         # above the shoulder end: the torso's
                 continue
@@ -432,7 +433,13 @@ class AC9_OT_MeasureBody(bpy.types.Operator):
     @classmethod
     def poll(cls, context):
         ob = _body(context)
-        return ob is not None and ob.type == 'MESH'
+        if ob is None:
+            cls.poll_message_set(tx("Choose the body first (Body)"))
+            return False
+        if ob.type != 'MESH':
+            cls.poll_message_set(tx("The body is not a mesh"))
+            return False
+        return True
 
     def execute(self, context):
         ob = _body(context)
@@ -761,6 +768,8 @@ class AC9_OT_MeasureTape(bpy.types.Operator):
         from . import pre_click as PC
         PC.clear(context)
         context.area.header_text_set(None)
+        from . import say
+        say.clear(self)
         _redraw(context)
 
     def _keep(self, context, t):
@@ -950,7 +959,16 @@ class AC9_OT_MeasureGarment(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        return garment_object(context) is not None and bool(read(_body(context)).get('items'))
+        if garment_object(context) is None:
+            cls.poll_message_set(tx("Simulate the garment first"))
+            return False
+        if _body(context) is None:
+            cls.poll_message_set(tx("Choose the body first (Body)"))
+            return False
+        if not read(_body(context)).get('items'):
+            cls.poll_message_set(tx("Measure the body first (Measure Body)"))
+            return False
+        return True
 
     def execute(self, context):
         go = garment_object(context)
@@ -1062,7 +1080,11 @@ class AC9_OT_MeasureSetTarget(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        return store.get(context)[0] is not None
+        spec = store.get(context)[0]
+        if spec is None:
+            cls.poll_message_set(tx("No pattern yet: Import BOM, or draw a piece"))
+            return False
+        return True
 
     def invoke(self, context, event):
         spec, _ = store.get(context)
@@ -1140,13 +1162,22 @@ class AC9_OT_MeasurePattern(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        return (store.get(context)[0] is not None and PV.layout_empty(context) is not None
-                and context.area is not None and context.area.type == 'VIEW_3D')
+        if store.get(context)[0] is None:
+            cls.poll_message_set(tx("No pattern yet: Import BOM, or draw a piece"))
+            return False
+        if PV.layout_empty(context) is None:
+            cls.poll_message_set(tx("Open the pattern view first"))
+            return False
+        if context.area is None or context.area.type != 'VIEW_3D':
+            cls.poll_message_set(tx("Use it in the 3D view"))
+            return False
+        return True
 
     def invoke(self, context, event):
         self.first = None
         _ui.update(preview_domain='PATTERN', preview_owner=None, preview_pieces=())
-        context.area.header_text_set(tx("Measure Pattern: click a point on an outline, then another. Esc: done"))
+        from . import say
+        say.next_step(context, self, ["Measure Pattern: click a point on an outline, then another. Esc: done"])
         return TB.start_modal(self, context, event)
 
     def _finish(self, context):
@@ -1156,6 +1187,8 @@ class AC9_OT_MeasurePattern(bpy.types.Operator):
         from . import pre_click as PC
         PC.clear(context)
         context.area.header_text_set(None)
+        from . import say
+        say.clear(self)
         _redraw(context)
 
     def modal(self, context, event):

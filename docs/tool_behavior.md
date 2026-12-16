@@ -37,6 +37,18 @@
 縫い目編集・追加・M:N追加中は、補助表示や縫い目のスイッチがオフでも型紙の作業用縫い目とA/Bを表示します。
 他のツールの参照表示と3Dの縫い目表示はオーバーレイ設定に従います。
 
+## どのツールでも同じキー
+
+全ツールのキー割り当てに `COMMON_KEYS` を足します（ツール自身の同じキーが先、そのツールが渡したときに共通の方）。型紙パネルの「キー」の先頭に 1 回だけ出します。
+
+| キー | 動作 | 操作 |
+|---|---|---|
+| X / Del | delete what is picked | `ac9_cloth_sim.delete_selected` |
+| Shift+D | copy the selected pieces | `ac9_cloth_sim.duplicate_pieces` |
+| F2 | name the piece | `ac9_cloth_sim.piece_label` |
+
+型紙・置いたピースを選んでいる間は、次の Blender のオブジェクト操作のキーを止めます（ピースの ID ごと写す・結合・親子付け・コレクションへ移す）。選んでいなければ Blender のキーのまま: Alt+D・Ctrl+J・Ctrl+P・M・Ctrl+C。
+
 ## ピース編集の上部案内
 
 ホバー対象に連動。操作対は日英とも半角の「入力: 動作」。3D未更新警告は別に維持。

@@ -38,6 +38,7 @@ from . import click_log as CL
 from . import pattern_view as PV
 from . import store
 from . import selection as SEL
+from .core import guide_kind as GK
 
 GARMENT_PREFIX = "AC9_Garment_"            # dress.GARMENT_PREFIX (not imported: dress imports the solver side)
 COLLIDER_PROP = "ac9_collider"
@@ -220,9 +221,12 @@ def placement_guides(context, spec):
     from . import view_visibility as VV
     props = getattr(getattr(context, 'scene', None), 'ac9_cloth_sim', None)
     body = getattr(props, 'body', None)
-    # no body: no guides to place round (they are hidden with it); Place lays the pieces flat, as off the guides
-    if body is None or not VV.allows_world(context, spec) or not VV.object_allowed(context, body):
+    if not VV.allows_world(context, spec):
         return {}
+    # no body: no guides of the body's to place round (they are hidden with it); Place lays the pieces flat, as off
+    # the guides. A guide added at the 3D cursor is not the body's (a bag with no body, core/guide_kind.attached)
+    if body is None or not VV.object_allowed(context, body):
+        return {k: g for k, g in spec['guides'].items() if not GK.attached(k, g)}
     return spec['guides']
 
 
@@ -236,7 +240,27 @@ def _guide_under(context, event):
     xy = (event.mouse_region_x, event.mouse_region_y)
     o = np.array(region_2d_to_origin_3d(context.region, context.region_data, xy)) * 1000.0
     d = np.array(region_2d_to_vector_3d(context.region, context.region_data, xy))
-    return BA.ray_hit(guides, o, d) is not None
+    from .core import guide_shape as GS
+    inside = bool(getattr(context.scene.ac9_cloth_sim, 'place_inside', False))
+    return GS.guide_hit(guides, o, d, inside) is not None
+
+
+def hold_places(context, kind, event):
+    """True when a hold of the Place tool at event starts placing (AC9_OT_SimPlacePress), for the press and the
+    hover's preview alike (place_preview): not on the pattern's plane, not in the pattern view, and on something
+    -- a body, a guide, an object, or the ground where it takes pieces (empty space: a click deselects there)."""
+    if kind == 'PLANE' or in_pattern_view(context):
+        return False
+    return not (kind == 'NONE' and not _guide_under(context, event) and not _ground_here(context))
+
+
+def _ground_here(context):
+    """True when a press on nothing may lay the pieces on the ground (placement.ground_allowed)."""
+    from . import placement as PL
+    try:
+        return PL.ground_allowed(context)
+    except Exception:                                # noqa: BLE001 -- no pattern: nothing to lay
+        return False
 
 
 def placed_piece(context, ob, idx):
@@ -350,6 +374,27 @@ def _cycle_next(context, cands, xy):
     return i
 
 
+def cycles_here(context, kind, xy):
+    """True when a press at region xy picks the next piece behind instead of placing the held ones: pressed again
+    where the last 3D pick was (within CYCLE_PX), on a placed piece or the garment, that pick still selected, and
+    two or more pieces under it, the same as then. The hold took a 3D pick up, so the second click at the same place
+    placed it instead of reaching the piece behind (a pocket on a front: the front could not be picked in 3D,
+    user 2026-12-16). A click moved away from there still places."""
+    if kind not in {'PLACED', 'GARMENT'} or _cycle['picked'] is None or len(_cycle['keys']) < 2:
+        return False
+    area = context.area.as_pointer() if context.area else None
+    near = CYCLE_PX * bpy.context.preferences.view.ui_scale
+    if (_cycle['area'] != area or _cycle['xy'] is None
+            or (xy[0] - _cycle['xy'][0]) ** 2 + (xy[1] - _cycle['xy'][1]) ** 2 > near * near
+            or _cycle['picked'][1] not in set(SEL.pieces(context))):
+        return False
+    try:
+        keys = tuple((c['kind'], c['name']) for c in pieces_under(context, *xy))
+    except Exception:                                # noqa: BLE001 -- not readable: place as usual
+        return False
+    return keys == _cycle['keys']
+
+
 def pick_3d(context, kind, ob, idx, xy, extend=False):
     """A click on a placed piece or the dressed garment in 3D: the piece picked (the front one, or the next one
     behind it when clicked again at the same place). Shift adds the front one, without going deeper. True when a
@@ -439,8 +484,9 @@ def hint(context, event, tool, kind):
     """Show (or clear) the note by the cursor for `tool` over `kind`. Returns True when the tool works there."""
     ok = kind in WORKS[tool][2]
     text = None if ok else tx("{0} works on {1}, not on {2}", tx(NAMES[tool]), tx(WORKS[tool][1]), tx(KIND_TEXT[kind]))
-    if kind == 'NONE':
-        text = None                                   # empty space: nothing to say
+    from . import work_mode
+    if kind == 'NONE' or work_mode.quiet_notes(context):
+        text = None                                   # empty space, or editing guides in the 3D view: nothing to say
     xy = (event.mouse_region_x, event.mouse_region_y)
     moved_away(context, xy)
     if text is None and _hint.get('until', 0.0) > time.monotonic():
@@ -645,6 +691,31 @@ def _branch_done(name, res):
 
 
 _press = {'kind': None, 'ob': None, 'idx': -1, 'event': None}   # the Place tool's press (AC9_OT_SimPlacePress)
+
+# 3D Placement holds the picked pieces (user 2026-12-11, Fable docs/reviews/REVIEW_fable_click_to_place_2026-12-11.md):
+# while held their outline follows the cursor and a click anywhere places them there; once placed they are deselected
+# (user 2026-12-12: left orange they looked still held), so the next click picks again. Picking pieces (in the pattern
+# view or in 3D) takes them up; Esc deselects. 'released': a selection that is shown but not held (none is left so
+# now: a placement and Esc deselect); held while the selection is not that one.
+_hold = {'released': None}
+
+
+def holding(context):
+    """True while 3D Placement holds the selected pieces (a click places them)."""
+    s = tuple(SEL.pieces(context))
+    return bool(s) and s != _hold['released']
+
+
+def take_hold():
+    """A pick (a click on a piece): what is selected now is held, even the same pieces again."""
+    _hold['released'] = None
+
+
+def release_hold(context):
+    """Let the selected pieces go while they stay selected (not used by 3D Placement now: it deselects)."""
+    _hold['released'] = tuple(SEL.pieces(context))
+    from . import place_preview as PP
+    PP.clear(context)
 _PASS = {'MIDDLEMOUSE', 'WHEELUPMOUSE', 'WHEELDOWNMOUSE', 'TRACKPADPAN', 'TRACKPADZOOM'}
 
 
@@ -664,11 +735,30 @@ def drag_px(context, event=None):
 # plane (the pattern view's empty space) has no hold: there a click drops the selection
 HOLD_S = 0.3
 HOLD_TICK = 0.05
-DRAG_NOTE = "Place: hold or drag to place the pieces"
+DRAG_NOTE = "Place: click the piece to take it up again, or drag to place it"
 _timers = {'live': 0}            # window timers the presses hold now (read by the tests: Blender lists none to Python)
 
 
 _skipped_worn = []               # the pieces on the dressed garment Place left out of its last drag (said in one line)
+
+
+class AC9_OT_SimPlaceEscape(bpy.types.Operator):
+    """Put the held pieces down where they were: deselect"""
+    bl_idname = "ac9_cloth_sim.place_escape"
+    bl_label = "Deselect"
+    bl_options = {'INTERNAL'}
+
+    def invoke(self, context, event):
+        SEL.deselect_all(context)
+        SEL._drop_seam(context)
+        take_hold()
+        from . import garment_mark as GM
+        GM.clear(context)
+        from . import place_preview as PP
+        PP.clear(context)
+        if context.area is not None:
+            context.area.tag_redraw()
+        return {'CANCELLED'}                 # a selection change: no undo step (as a click)
 
 
 class AC9_OT_SimPlacePress(bpy.types.Operator):
@@ -691,7 +781,15 @@ class AC9_OT_SimPlacePress(bpy.types.Operator):
         self.xy = (ev.mouse_region_x, ev.mouse_region_y)
         self.t0 = time.monotonic()
         self.pattern = in_pattern_view(context)     # here a press only selects: no hold starts placing
-        if self.p['kind'] != 'PLANE' and not self.pattern and context.window is not None:
+        # empty space in 3D (no body, guide or other object under it, and no ground to lay on): a click drops the
+        # selection as in the pattern view and Whole Pieces (user 2026-12-11), and no hold starts placing there
+        places = hold_places(context, self.p['kind'], ev)
+        self.empty = self.p['kind'] == 'NONE' and not self.pattern and not places
+        if places and not ev.shift and holding(context) and not cycles_here(context, self.p['kind'], self.xy):
+            # held: the press places at once, wherever it is -- on a body, a guide, the ground or another piece --
+            # a release where it was pressed keeps them there, a move carries them (the outline showed where)
+            return self._drag(context, ev, branch='click_place')
+        if places and context.window is not None:
             self._timer = context.window_manager.event_timer_add(HOLD_TICK, window=context.window)
             _timers['live'] += 1
         context.window_manager.modal_handler_add(self)
@@ -755,15 +853,18 @@ class AC9_OT_SimPlacePress(bpy.types.Operator):
         ev, kind, ob, idx = self.p['event'], self.p['kind'], self._ob(), self.p['idx']
         if kind == 'PLACED' and ob is not None:
             pick_3d(context, kind, ob, idx, (ev.mouse_region_x, ev.mouse_region_y), extend=ev.shift)
+            take_hold()                                  # picked up: the next click places it
             return _branch_done('click_placed', {'CANCELLED'})
         if kind == 'GARMENT' and ob is not None:
             if pick_3d(context, kind, ob, idx, (ev.mouse_region_x, ev.mouse_region_y), extend=ev.shift):
+                take_hold()
                 return _branch_done('click_garment', {'CANCELLED'})
         if ev.shift:                                     # Shift on nothing: the selection stays
             return _branch_done('click_nothing_shift', {'CANCELLED'})
-        if kind != 'PLANE' and not getattr(self, 'pattern', False):
-            # a click on the body, the ground or empty space in 3D never drops the selection (user 2026-11-30): it is
-            # where the pieces go, a hold or a drag places them. The pattern view's empty click and Esc drop it
+        if kind != 'PLANE' and not getattr(self, 'pattern', False) and not getattr(self, 'empty', False):
+            # a click on the body, a guide or the ground in 3D keeps the selection (user 2026-11-30): it is where the
+            # pieces go, a hold or a drag places them. Empty space, the pattern view's empty click and Esc drop it
+            # (user 2026-12-11)
             from . import garment_mark as GM
             GM.clear(context)
             if self.p.get('selection'):
@@ -817,7 +918,7 @@ class AC9_OT_SimPlacePress(bpy.types.Operator):
         if not selected:
             flash(context, ev, "Place: click pieces first (Shift: more), then drag to where they go")
             return _branch_done('no_pieces', {'CANCELLED'})
-        r = _call("ac9_cloth_sim.place", ev, dragged=True, from_press=(branch == 'hold_place'))
+        r = _call("ac9_cloth_sim.place", ev, dragged=True, from_press=(branch in ('hold_place', 'click_place')))
         if r is None and not _skipped_worn:
             flash(context, ev, "Place: click pieces first (Shift: more), then drag to where they go")
         self._worn_note()
@@ -836,6 +937,7 @@ class AC9_OT_SimToolClick(bpy.types.Operator):
     def invoke(self, context, event):
         if context.area is None or context.area.type != 'VIEW_3D':
             return {'PASS_THROUGH'}
+        # Edit Guides: a click near a cylinder picks it first, whichever tool (work_mode.take, before this runs)
         kind, ob, idx = under(context, event.mouse_region_x, event.mouse_region_y)
         t = self.tool
         if t != 'PLACE' and kind in ('NONE', 'PLANE') and not event.shift:
@@ -896,6 +998,9 @@ class AC9_OT_SimToolClick(bpy.types.Operator):
         elif t == 'PLACE':
             if kind == 'PATTERN':
                 select_piece(context, ob[PV.PIECE_PROP], extend=event.shift)
+                take_hold()
+                from . import place_preview as PP
+                PP.warm(context)                            # its mesh started now, made before the hover needs it
                 from .draft_tool import _mark_flat, mouse_mm   # the point clicked shown on the cloth too
                 _mark_flat(context, ob[PV.PIECE_PROP],
                            mouse_mm(context, PV.layout_matrix(context), event.mouse_region_x, event.mouse_region_y))
@@ -904,6 +1009,8 @@ class AC9_OT_SimToolClick(bpy.types.Operator):
             # the press itself does nothing; its release (a click) or the first move past the drag threshold (a drag)
             # decides, in AC9_OT_SimPlacePress. Selecting by mistake costs another click (a click leaves no undo step,
             # user 2026-11-17), placing by mistake a Ctrl+Z.
+            from . import place_preview as PP
+            PP.now(context, event)      # what shows while it is held is what a hold places
             _press.update(kind=kind, ob=ob.name if ob is not None else None, idx=idx,
                           event=_Event(event, 'LEFTMOUSE', 'PRESS'))
             r = bpy.ops.ac9_cloth_sim.place_press('INVOKE_DEFAULT')
@@ -991,6 +1098,75 @@ def pattern_seams(context):
                             enabled=_pattern_eye(props))
 
 
+def mismatch_header(layout, context):
+    """A red line first in every AC9 tool's header while the pattern objects do not match the pattern (a piece's object
+    copied with Blender's own copy, user 2026-12-09): every pattern edit is refused then and the refusal shows only
+    in the status bar for a moment. True when it was drawn."""
+    from . import pattern_view as PVW
+    try:
+        spec = store.get(context)[0]
+        bad = spec is not None and not PVW.integrity(context, spec)['ok']
+    except Exception:                               # noqa: BLE001 -- a header must draw
+        return False
+    if bad:
+        row = layout.row()
+        row.alert = True
+        row.label(text=tx("Pattern objects do not match: pattern edits are paused (Ctrl+Z, or Restore Pieces in "
+                          "the AC9 Cloth Sim tab)"), icon='ERROR')
+    return bad
+
+
+def _mismatch_problem(context):
+    """At the top center of every 3D view (say.problem; not tied to a view) while the pattern objects do not match
+    the pattern other than by deleted pieces (those have their own lines in the pattern view): every pattern edit is
+    paused until it is fixed."""
+    from . import pattern_view as PVW
+    spec = store.get(context)[0]
+    if spec is None:
+        return None
+    check = PVW.integrity(context, spec)
+    if check['ok'] or not any(check[k] for k in check if k not in ('ok', 'missing')):
+        return None
+    return [tx("Pattern objects do not match: pattern edits are paused"),
+            tx("Undo (Ctrl+Z), or Restore Pieces in the AC9 Cloth Sim tab")]
+
+
+_OWN_DRAW = {}          # {tool class: its own draw_settings}, kept when it is registered again
+
+
+def guide_edit_header(layout, context):
+    """A red line with Done first in every AC9 tool's header while Edit Guides is on (user 2026-12-11: an edit left
+    on and forgotten while other work goes on). True when it was drawn."""
+    from . import work_mode
+    try:
+        on = work_mode.current(context) == work_mode.GUIDE_EDIT
+    except Exception:                               # noqa: BLE001 -- a header must draw
+        return False
+    if on:
+        row = layout.row(align=True)
+        row.alert = True
+        row.label(text=tx("Editing guides: press Done before other work"), icon='ERROR')
+        row.operator("ac9_cloth_sim.edit_guides", text="Done", text_ctxt=CTX, icon='CHECKMARK')
+    return on
+
+
+def _guide_edit_problem(context):
+    """At the top center of every 3D view while Edit Guides is on (say.problem)."""
+    from . import work_mode
+    if work_mode.current(context) != work_mode.GUIDE_EDIT:
+        return None
+    return [tx("Editing guides"), tx("Press Done (the tool's header, or the Body panel) before other work")]
+
+
+def _with_mismatch(draw):
+    def draw_settings(context, layout, tool):
+        if mismatch_header(layout, context):
+            return None
+        guide_edit_header(layout, context)
+        return draw(context, layout, tool)
+    return draw_settings
+
+
 def header_hint(layout, tool):
     """The tool's one header hint (tool_policy.HEADER_HINTS, user 2026-11-29: the header ran far past the view)."""
     from .core import tool_policy as TP
@@ -1015,7 +1191,7 @@ def _one_point_ring(context):
 
 
 # every key of each tool, for the Pattern panel's Keys (ui.draw_keys); the header shows only header_hint. X / Del
-# deletes with every AC9 tool (DELETE_KEYS); MENU_TOOLS also open a right-click menu.
+# deletes with every AC9 tool (core/tool_policy.COMMON_KEYS); MENU_TOOLS also open a right-click menu.
 KEYS = {
     'DRAW_PIECE': "click corners  first corner / Enter: close  type a length  Shift 15 deg  Backspace undo",
     'DRAW_LINE': "click points on a piece  Enter: finish  Shift 15 deg  type a length  Backspace undo",
@@ -1030,8 +1206,8 @@ KEYS = {
     'TAPE_ALONG': "click points  Enter: keep  Backspace undo  Esc / right-click: cancel  click a line: pick",
     'TAPE_STRAIGHT': "click two points: pulled taut (over bulges, across hollows)  click a line: pick",
     'MOVE_LEVEL': "drag a line or a tape, release: keep  Esc / right-click: put back  Ctrl+wheel on a laid ring: tilt",
-    'PLACE': ("click: select (nothing: deselect)  drag a placed piece: slide it  drag elsewhere: place the selected "
-              "there"),
+    'PLACE': ("click a piece: take it up  then click where it goes  drag a placed piece: slide it  "
+              "Esc / right-click: deselect"),
     'EDIT_BUTTONS': "click: select (Shift: add)  drag: move  drag on nothing: box",
     'EDIT_SEAMS': ("click a seam (again: the next one there; Shift adds)  drag its end  Ctrl no snapping  M move a side  "
                    "N notch pair (Ctrl+N one side)  F2 name  double-click piece"),
@@ -1051,12 +1227,44 @@ def draw_seam_settings(context, layout):
     layout.prop(wm, 'ac9_pattern_snap', text='', icon='SNAP_ON' if wm.ac9_pattern_snap else 'SNAP_OFF')
 
 
-# X / Delete in every AC9 tool (user 2026-10-21): the corner, notch or line end under the cursor, else the picked
-# internal line, seam, measurement or pieces (draft_tool.AC9_OT_SimDeleteSelected); never the objects themselves
-DELETE_KEYS = (
-    ("ac9_cloth_sim.delete_selected", {"type": 'X', "value": 'PRESS'}, None),
-    ("ac9_cloth_sim.delete_selected", {"type": 'DEL', "value": 'PRESS'}, None),
-)
+# X / Delete, Shift+D and F2 in every AC9 tool, and Blender's object copy / join / parent / move keys stopped on a
+# pattern piece: one table, core/tool_policy.COMMON_KEYS and GUARDED_KEYS (user 2026-10-21 for X / Del, 2026-12-10 for
+# the rest). X / Del: the corner, notch or line end under the cursor, else the picked internal line, seam, measurement
+# or pieces (draft_tool.AC9_OT_SimDeleteSelected); never the objects themselves
+def with_common_keys(items):
+    """A tool's own key items, then the shared ones it does not have yet, then the guard of Blender's object keys."""
+    from .core import tool_policy as TP
+    def same(kw):
+        return tuple(sorted(kw.items()))
+    have = {(op, same(kw)) for op, kw, _ in items}
+    out = list(items)
+    for _, _, op, keys in TP.COMMON_KEYS:
+        for k in keys:
+            kw = {"value": 'PRESS', **k}
+            if (op, same(kw)) not in have:
+                out.append((op, kw, None))
+    out += [(AC9_OT_PatternKeyGuard.bl_idname, {"value": 'PRESS', **k}, None) for k in TP.GUARDED_KEYS]
+    return tuple(out)
+
+
+class AC9_OT_PatternKeyGuard(bpy.types.Operator):
+    """Blender's object copy, join, parent and move to a collection are not used on pattern pieces: use the AC9 commands (Shift+D copies pieces)"""
+    bl_idname = "ac9_cloth_sim.pattern_key_guard"
+    bl_label = "Pattern Pieces Are Not Blender Objects"
+    bl_options = {'INTERNAL'}
+
+    @classmethod
+    def poll(cls, context):
+        # only with a pattern piece or a placed piece selected: else the key goes on to Blender's own (a failed poll)
+        from . import placed_view as PLV
+        return any(PV.PIECE_PROP in ob or PLV.PROP in ob for ob in SEL.objects(context))
+
+    def execute(self, context):
+        self.report({'WARNING'}, MSG.message("Not for pattern pieces: Blender's object copy, join, parent and move "
+                                             "to a collection would break the pattern. Shift+D copies pieces"))
+        return {'CANCELLED'}
+
+
 # The pattern's drawing tools (pieces, internal lines, shapes, seams): right-click opens the AC9 menu, not Blender's
 # object menu (smooth shading, parenting...: nothing to do with a pattern). On a piece or a closed internal shape it
 # has Numeric Input (its size). While a tool is drawing, its own right-click (cancel) comes first (user 2026-11-17)
@@ -1077,7 +1285,7 @@ class AC9_WT_DrawPiece(bpy.types.WorkSpaceTool):
     bl_keymap = (
         ("ac9_cloth_sim.tool_hover", {"type": 'MOUSEMOVE', "value": 'ANY'}, {"properties": [("tool", 'DRAW_PIECE')]}),
         ("ac9_cloth_sim.tool_click", {"type": 'LEFTMOUSE', "value": 'PRESS'}, {"properties": [("tool", 'DRAW_PIECE')]}),
-    ) + DELETE_KEYS + DRAW_MENU_KEYS
+    ) + DRAW_MENU_KEYS
 
     def draw_settings(context, layout, tool):
         header_hint(layout, 'DRAW_PIECE')
@@ -1094,7 +1302,7 @@ class AC9_WT_DrawLine(bpy.types.WorkSpaceTool):
     bl_keymap = (
         ("ac9_cloth_sim.tool_hover", {"type": 'MOUSEMOVE', "value": 'ANY'}, {"properties": [("tool", 'DRAW_LINE')]}),
         ("ac9_cloth_sim.tool_click", {"type": 'LEFTMOUSE', "value": 'PRESS'}, {"properties": [("tool", 'DRAW_LINE')]}),
-    ) + DELETE_KEYS + DRAW_MENU_KEYS
+    ) + DRAW_MENU_KEYS
 
     def draw_settings(context, layout, tool):
         header_hint(layout, 'DRAW_LINE')
@@ -1115,7 +1323,7 @@ class AC9_WT_AddSeam(bpy.types.WorkSpaceTool):
         ("ac9_cloth_sim.tool_hover", {"type": 'RIGHT_CTRL', "value": 'ANY', "any": True}, {"properties": [("tool", 'ADD_SEAM')]}),
         ("ac9_cloth_sim.tool_click", {"type": 'LEFTMOUSE', "value": 'PRESS'}, {"properties": [("tool", 'ADD_SEAM')]}),
         ("ac9_cloth_sim.tool_click", {"type": 'LEFTMOUSE', "value": 'PRESS', "ctrl": True}, {"properties": [("tool", 'ADD_SEAM')]}),
-    ) + DELETE_KEYS + DRAW_MENU_KEYS
+    ) + DRAW_MENU_KEYS
 
     def draw_settings(context, layout, tool):
         draw_seam_settings(context, layout)
@@ -1138,7 +1346,7 @@ class AC9_WT_AddSeamMN(bpy.types.WorkSpaceTool):
         ("ac9_cloth_sim.tool_hover", {"type": 'RIGHT_CTRL', "value": 'ANY', "any": True}, {"properties": [("tool", 'ADD_SEAM_MN')]}),
         ("ac9_cloth_sim.tool_click", {"type": 'LEFTMOUSE', "value": 'PRESS'}, {"properties": [("tool", 'ADD_SEAM_MN')]}),
         ("ac9_cloth_sim.tool_click", {"type": 'LEFTMOUSE', "value": 'PRESS', "ctrl": True}, {"properties": [("tool", 'ADD_SEAM_MN')]}),
-    ) + DELETE_KEYS + DRAW_MENU_KEYS
+    ) + DRAW_MENU_KEYS
 
     def draw_settings(context, layout, tool):
         draw_seam_settings(context, layout)
@@ -1150,7 +1358,7 @@ def _tape_keymap(tool):
         ("ac9_cloth_sim.tool_hover", {"type": 'MOUSEMOVE', "value": 'ANY'}, {"properties": [("tool", tool)]}),
         ("ac9_cloth_sim.tool_click", {"type": 'LEFTMOUSE', "value": 'PRESS'}, {"properties": [("tool", tool)]}),
         ("ac9_cloth_sim.tool_click", {"type": 'LEFTMOUSE', "value": 'PRESS', "ctrl": True}, {"properties": [("tool", tool)]}),
-    ) + DELETE_KEYS + DRAW_MENU_KEYS
+    ) + DRAW_MENU_KEYS
 
 
 class AC9_WT_Measure(bpy.types.WorkSpaceTool):
@@ -1247,16 +1455,24 @@ class AC9_WT_Place(bpy.types.WorkSpaceTool):
     bl_icon = _IC.tool_icon(bl_idname)
     bl_widget = None
     bl_keymap = (
-        ("ac9_cloth_sim.tool_hover", {"type": 'MOUSEMOVE', "value": 'ANY'}, {"properties": [("tool", 'PLACE')]}),
+        # any: with Ctrl (no snapping) or Shift held the preview still follows; Ctrl pressed or let go redraws it
+        ("ac9_cloth_sim.tool_hover", {"type": 'MOUSEMOVE', "value": 'ANY', "any": True}, {"properties": [("tool", 'PLACE')]}),
+        ("ac9_cloth_sim.tool_hover", {"type": 'LEFT_CTRL', "value": 'ANY', "any": True}, {"properties": [("tool", 'PLACE')]}),
+        ("ac9_cloth_sim.tool_hover", {"type": 'RIGHT_CTRL', "value": 'ANY', "any": True}, {"properties": [("tool", 'PLACE')]}),
         ("ac9_cloth_sim.tool_click", {"type": 'LEFTMOUSE', "value": 'PRESS'}, {"properties": [("tool", 'PLACE')]}),
         ("ac9_cloth_sim.tool_click", {"type": 'LEFTMOUSE', "value": 'PRESS', "shift": True},
          {"properties": [("tool", 'PLACE')]}),
         ("ac9_cloth_sim.tool_click", {"type": 'LEFTMOUSE', "value": 'PRESS', "ctrl": True},
          {"properties": [("tool", 'PLACE')]}),
         ("ac9_cloth_sim.context_menu", {"type": 'RIGHTMOUSE', "value": 'PRESS'}, {"properties": [("tool", 'PLACE')]}),
-    ) + DELETE_KEYS
+        ("ac9_cloth_sim.place_escape", {"type": 'ESC', "value": 'PRESS'}, None),
+    )
 
     def draw_settings(context, layout, tool):
+        # outside (default) / inside of the guides (user 2026-12-11): how the tool places, not what is picked
+        row = layout.row(align=True)
+        props = context.scene.ac9_cloth_sim
+        row.prop(props, "place_inside", text="Inside", toggle=True, icon='MOD_SOLIDIFY')
         header_hint(layout, 'PLACE')
 
 
@@ -1325,6 +1541,14 @@ def _register_tools(show_pattern, experimental=None):
         else:
             kw['separator'] = id(cls) in first_of_bunch
             kw['group'] = bool(group)
+        # the keys every AC9 tool shares (with_common_keys), added to the tool's own once
+        own = cls.__dict__.get('_ac9_own_keymap') or cls.bl_keymap
+        cls._ac9_own_keymap = own
+        cls.bl_keymap = with_common_keys(own)
+        # ... and the red line of a pattern objects mismatch first in its header (mismatch_header)
+        if cls not in _OWN_DRAW:
+            _OWN_DRAW[cls] = getattr(cls, 'draw_settings', None) or (lambda context, layout, tool: None)
+        cls.draw_settings = staticmethod(_with_mismatch(_OWN_DRAW[cls]))
         bpy.utils.register_tool(cls, **kw)
         _registered.append(cls)
         prev = cls
@@ -1573,12 +1797,16 @@ class AC9_OT_SimPickObject(bpy.types.Operator):
             return {'CANCELLED'}
         context.window.cursor_modal_set('EYEDROPPER')
         context.workspace.status_text_set(tx("Click the object in a 3D view   Esc / right click: cancel"))
+        from . import say
+        say.next_step(context, self, ["Click the object in a 3D view   Esc / right click: cancel"])
         context.window_manager.modal_handler_add(self)
         return {'RUNNING_MODAL'}
 
     def _end(self, context):
         context.window.cursor_modal_restore()
         context.workspace.status_text_set(None)
+        from . import say
+        say.clear(self)
 
     def _hit(self, context, event):
         """The object under the cursor in whichever 3D view it is over, or None."""
@@ -1623,7 +1851,7 @@ class AC9_OT_SimPickObject(bpy.types.Operator):
         return {'RUNNING_MODAL'}
 
 
-CLASSES = (AC9_OT_SimToolHover, AC9_OT_SimToolClick, AC9_OT_SimPlacePress, AC9_OT_SimPatternToolsSwitch,
+CLASSES = (AC9_OT_PatternKeyGuard, AC9_OT_SimToolHover, AC9_OT_SimToolClick, AC9_OT_SimPlacePress, AC9_OT_SimPlaceEscape, AC9_OT_SimPatternToolsSwitch,
            AC9_OT_SimPickObject)
 
 
@@ -1643,6 +1871,9 @@ def register():
     bpy.app.handlers.load_post.append(_on_load)
     bpy.app.timers.register(_sync_later, first_interval=0.0)
     _handles.append(bpy.types.SpaceView3D.draw_handler_add(_draw_hint, (), 'WINDOW', 'POST_PIXEL'))
+    from . import say
+    say.problem('pattern mismatch', _mismatch_problem)
+    say.problem('guide edit', _guide_edit_problem)
     try:
         _wrap_toolbar()
     except Exception:                     # Blender's toolbar code changed: the whole toolbar everywhere

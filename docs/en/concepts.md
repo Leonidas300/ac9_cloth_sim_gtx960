@@ -11,8 +11,10 @@ Choose the task page for what you want to understand.
 ## Distinguish the pattern from the garment in 3D
 Prepare flat pieces, place in 3D and simulate sewing. See [Workflow](features/flow.md).
 
-## A piece's four shapes, and the three "go back" buttons
-Distinguish the flat pattern, Placed Shape, Adjusted Shape, and simulated result. The Placed Shape is the guide or flat-placement reference; the Adjusted Shape includes hand movement, vertex edits and folds. See [Shapes and restore operations](features/placement.md#shape-stages).
+<a id="a-pieces-four-shapes-and-the-three-go-back-buttons"></a>
+
+## Four shapes and four ways to restore a piece
+Distinguish the flat pattern, Placed Shape, Adjusted Shape, and simulated result. The Placed Shape is the guide or flat-placement reference; the Adjusted Shape includes manual adjustments to position, vertex edits and folds. See [Shapes and restore operations](features/placement.md#shape-stages).
 
 ## Garments and pieces
 A scene can contain multiple garments; choose the current garment with Garment. See [Import](features/setup.md) and [Visibility, states and layering](features/pieces.md).

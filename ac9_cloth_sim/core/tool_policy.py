@@ -79,6 +79,24 @@ EXTERNAL = dict(key='EXTERNAL', id='', name='その他', domain='external', poin
                 seams=False, internals=True)
 
 
+# Keys every AC9 tool shares (user 2026-12-10, DECISIONS cloth-sim-born-in-3d-answers-2026-12-10): one table, given to
+# every tool's keymap (toolbar.with_common_keys) and shown once in the Keys list. Before it, Shift+D was in two tools
+# only: with 3D Placement active it fell to Blender's object copy, which copied a pattern object with its piece ID and
+# stopped every pattern edit. A tool's own item for the same key comes first (Edit Pieces' X removes a corner, Edit
+# Buttons' X a button) and the shared one runs when the tool's passes the key on.
+# (keys as the Keys list names them, what they do, operator, key items)
+COMMON_KEYS = (
+    ("X / Del", "delete what is picked", "ac9_cloth_sim.delete_selected", ({'type': 'X'}, {'type': 'DEL'})),
+    ("Shift+D", "copy the selected pieces", "ac9_cloth_sim.duplicate_pieces", ({'type': 'D', 'shift': True},)),
+    ("F2", "name the piece", "ac9_cloth_sim.piece_label", ({'type': 'F2'},)),
+)
+# Blender's object keys that copy, join, parent or move objects to another collection: on a pattern piece or a placed
+# piece they copy its piece ID or take it out of the pattern. In an AC9 tool they are stopped while such a piece is
+# selected (toolbar.AC9_OT_PatternKeyGuard); with none selected Blender's own key runs.
+GUARDED_KEYS = ({'type': 'D', 'alt': True}, {'type': 'J', 'ctrl': True}, {'type': 'P', 'ctrl': True},
+                {'type': 'M'}, {'type': 'C', 'ctrl': True})
+
+
 def policy(identifier):
     if identifier in BY_ID:
         return BY_ID[identifier]
@@ -160,6 +178,17 @@ def reference():
               'ツール外での2D縫い目参照設定は閲覧だけを追加し、編集権限は変えません。名称と入口は表示設定表を参照します。',
               '縫い目編集・追加・M:N追加中は、補助表示や縫い目のスイッチがオフでも型紙の作業用縫い目とA/Bを表示します。',
               '他のツールの参照表示と3Dの縫い目表示はオーバーレイ設定に従います。', '']
+    names = {'X': 'X', 'DEL': 'Del', 'D': 'D', 'F2': 'F2', 'J': 'J', 'P': 'P', 'M': 'M', 'C': 'C'}
+    def key_name(k):
+        return '+'.join([m.title() for m in ('ctrl', 'alt', 'shift') if k.get(m)] + [names[k['type']]])
+    lines += ['## どのツールでも同じキー', '',
+              '全ツールのキー割り当てに `COMMON_KEYS` を足します（ツール自身の同じキーが先、そのツールが渡したときに共通の方）。'
+              '型紙パネルの「キー」の先頭に 1 回だけ出します。', '',
+              '| キー | 動作 | 操作 |', '|---|---|---|']
+    for keys, what, op, _ in COMMON_KEYS:
+        lines.append(f'| {keys} | {what} | `{op}` |')
+    lines += ['', '型紙・置いたピースを選んでいる間は、次の Blender のオブジェクト操作のキーを止めます（ピースの ID ごと写す・結合・親子付け・コレクションへ移す）。'
+              '選んでいなければ Blender のキーのまま: ' + '・'.join(key_name(k) for k in GUARDED_KEYS) + '。', '']
     lines += ['## ピース編集の上部案内', '',
               'ホバー対象に連動。操作対は日英とも半角の「入力: 動作」。3D未更新警告は別に維持。', '',
               '| 対象 | 案内（英語の共通定義） |', '|---|---|']

@@ -4,6 +4,9 @@
 # marked "sim_spike local patch" / "aniso_membrane local patch" below (compression softening, buckling, the
 # orthotropic Baraff-Witkin membrane) and the body friction's anchor ("AC9 friction anchor"). Loaded in place of
 # Newton's module by solver/newton_vbd.py, with newton_patch/solver_vbd.py that passes the anchor's arrays.
+# 2026-10-25 .. 2026-12-09: the layers in the cloth-cloth contact (a side per pair of different layers) and their
+# cross-layer recovery; follower loads for folded plackets; the soft pins' force and Hessian
+# (ac9_accumulate_pin_force_and_hessian); kernels split into their own compilation units.
 
 """Particle/soft-body VBD helper routines.
 
@@ -3977,3 +3980,28 @@ def simspike_eval_residual(
                 h = h + h_edge
     particle_residual[particle_index] = f + particle_forces[particle_index]
     particle_hess_out[particle_index] = h + particle_hessians[particle_index]
+
+
+@wp.kernel
+def ac9_accumulate_pin_force_and_hessian(
+    current_color: int,
+    pos: wp.array[wp.vec3],
+    particle_colors: wp.array[int],
+    pin_index: wp.array[int],
+    pin_target: wp.array[wp.vec3],
+    pin_stiffness: wp.array[float],
+    # outputs
+    particle_forces: wp.array[wp.vec3],
+    particle_hessians: wp.array[wp.mat33],
+):
+    """AC9 (2026-12-09, REVIEW_fable_pin_side_effect): a soft pin as an energy 0.5 k |x - t|^2 on the vertex itself,
+    f = -k (x - t), H = k I, added for the vertices of the current color (and dependent points, as the springs do).
+    No target particle: a massless target particle was picked up by the self contact and pushed the pinned vertex
+    off by the contact thickness."""
+    i = wp.tid()
+    v = pin_index[i]
+    c = particle_colors[v]
+    if c == current_color or c < 0:
+        k = pin_stiffness[i]
+        wp.atomic_add(particle_forces, v, -k * (pos[v] - pin_target[i]))
+        wp.atomic_add(particle_hessians, v, k * wp.identity(n=3, dtype=float))

@@ -97,6 +97,39 @@ class PlacedOrigin(unittest.TestCase):
         self.assertLess(np.linalg.norm(mid0 - np.array(M0.translation)) * 1000.0, 0.01)
 
 
+    def test_written_shape_recenters_origin(self):
+        """Part to Seam, Lay on Edge and Settle write a new shape into the vertices (place_seam.write_shape): the
+        origin follows it, so the gizmo is on the piece (a pocket sewn on showed it off the piece, user 2026-12-08)."""
+        from ac9_cloth_sim import place_seam as PS
+        ctx = bpy.context
+        sp, _ = ST.get(ctx)
+        res = DR.prepare(ctx, 20., shapes_only=True, placed_only=True)
+        i = [str(n) for n in res['pat']['names']].index('A')
+        Y = np.asarray(res['X'][i], float) + np.array([60., -40., 25.])       # the shape written somewhere else
+        self.assertIsNone(PS.write_shape(self.ob, res['pat'][f"V{i}"], res['tris'][i], Y, spec=sp))
+        self.ob = PLV.objects(ST.get(ctx)[0])['A']
+        W = world(self.ob)
+        np.testing.assert_allclose(W * 1000.0, Y, atol=0.01)                   # the shape is where it was written
+        self.assertLess(np.linalg.norm(np.array(self.ob.matrix_world.translation) - W.mean(0)) * 1000.0, 0.01)
+        # the made-at positions follow the shape: written, not moved by hand since
+        self.assertFalse(PLV.moved_since_made(self.ob))
+
+    def test_conflicting_saved_shapes_refuse_before_writing(self):
+        """The origin step refuses a piece whose saved shapes disagree: write_shape asks first, so the refusal leaves
+        the vertices as they were (Settle has no undo of its own) and comes back as a message."""
+        from unittest.mock import patch
+        from ac9_cloth_sim import place_seam as PS
+        ctx = bpy.context
+        sp, _ = ST.get(ctx)
+        res = DR.prepare(ctx, 20., shapes_only=True, placed_only=True)
+        i = [str(n) for n in res['pat']['names']].index('A')
+        before = world(self.ob)
+        with patch.object(PLV, 'before_seam', side_effect=ValueError('A: retained shapes conflict')):
+            why = PS.write_shape(self.ob, res['pat'][f"V{i}"], res['tris'][i], np.asarray(res['X'][i]) + 60., spec=sp)
+        self.assertIn('conflict', why)
+        np.testing.assert_array_equal(world(PLV.objects(ST.get(ctx)[0])['A']), before)
+
+
 class PairFollowerKept(unittest.TestCase):
     """A pair shown as two objects (meshed differently): the leader's origin moved onto its piece must not carry the
     follower (which copies the leader's matrix, mirrored) off its shape. It did, by the shift mirrored, and the
@@ -133,6 +166,60 @@ class PairFollowerKept(unittest.TestCase):
         self.assertGreater(np.abs(np.asarray(lead.get(PLV.ORIGIN_SHIFT_PROP, (0, 0, 0)))).max() * 1000.0, 5.0)
         for ob in (lead, fol):
             self.assertFalse(PLV.moved_since_made(ob), ob.name)
+
+    def test_written_shape_on_the_follower_stays_written(self):
+        """write_shape on a pair's following side leaves its origin to the leader: moving its matrix is undone by the
+        constraint that copies the leader's, so only the mesh's shift back would show and the shape would land off
+        where it was written."""
+        from ac9_cloth_sim import place_seam as PS
+        ctx = bpy.context
+        sp, _ = ST.get(ctx)
+        fol = self.obs['A'] if self.obs['A'].get(PLV.LEAD_PROP) else self.obs['B']
+        n = fol[PLV.PROP]
+        res = DR.prepare(ctx, 20., shapes_only=True, placed_only=True)
+        i = [str(x) for x in res['pat']['names']].index(n)
+        ctx.view_layer.update()
+        Y = np.asarray(res['X'][i], float) + np.array([60., -40., 25.])      # written away from the made-at middle
+        self.assertIsNone(PS.write_shape(fol, res['pat'][f"V{i}"], res['tris'][i], Y, spec=sp))
+        ctx.view_layer.update()
+        fol = PLV.objects(ST.get(ctx)[0])[n]
+        np.testing.assert_allclose(world(fol) * 1000.0, Y, atol=0.01)
+
+    def test_follower_remeshed_alone_stays_made_by_the_rule(self):
+        """Refresh (shape_sync.refresh, run by Simulate's screen_ready) remeshing a pair's following side alone, its
+        pattern changed (an internal shape added, as before Clone as Pattern) and its leader not: the follower stays
+        where the rule made it, not moved. The origin step moved its vertices by their new middle while its matrix,
+        held by the leader's, could not follow: 0.39 mm off on a test shirt, and then counted as moved by hand."""
+        from ac9_cloth_sim import shape_sync as SS
+        ctx = bpy.context
+        fol = self.obs['A'] if self.obs['A'].get(PLV.LEAD_PROP) else self.obs['B']
+        n = fol[PLV.PROP]
+        lead = PLV.objects(ST.get(ctx)[0])[fol[PLV.LEAD_PROP]]
+        nv, lead_nv = len(fol.data.vertices), len(lead.data.vertices)
+        shift = np.asarray(fol.get(PLV.ORIGIN_SHIFT_PROP, (0, 0, 0)), float).copy()
+        sp = S.loads(S.dumps(ST.get(ctx)[0]))
+        c = S.Outline(D.piece(sp, n)).B.mean(0)
+        # off the middle, so the new mesh's middle moves (the origin step has something to shift)
+        q = [[c[0] + 20, c[1] + 10], [c[0] + 110, c[1] + 10], [c[0] + 110, c[1] + 80], [c[0] + 20, c[1] + 80]]
+        D.piece(sp, n).setdefault('internals', []).append({'id': 'Pocket', 'closed': True, 'pts': q})
+        from ac9_cloth_sim import pattern_view as PAT
+        had = set(bpy.data.objects)
+        PAT.rebuild(ctx, *ST.get(ctx))                                        # the pattern objects a write checks
+        made = [o for o in bpy.data.objects if o not in had]
+        self.addCleanup(lambda: [bpy.data.objects.remove(o, do_unlink=True) for o in made])
+        ST.write(ctx, sp, keep=True)
+        size = ctx.scene.ac9_cloth_sim.mesh_size
+        ctx.scene.ac9_cloth_sim.mesh_size = 20.                               # as setUp made them
+        self.addCleanup(setattr, ctx.scene.ac9_cloth_sim, 'mesh_size', size)
+        SS.refresh(ctx, ST.get(ctx)[0], [n])
+        ctx.view_layer.update()
+        obs = PLV.objects(ST.get(ctx)[0])
+        fol, lead = obs[n], obs[lead[PLV.PROP]]
+        self.assertNotEqual(len(fol.data.vertices), nv)                       # the follower was made again
+        self.assertEqual(len(lead.data.vertices), lead_nv)                    # alone
+        self.assertFalse(PLV.moved_since_made(fol))
+        self.assertFalse(PLV.is_moved(fol))
+        np.testing.assert_allclose(np.asarray(fol.get(PLV.ORIGIN_SHIFT_PROP, (0, 0, 0)), float), shift, atol=1e-9)
 
 
 if __name__ == '__main__':

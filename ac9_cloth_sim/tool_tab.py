@@ -131,6 +131,9 @@ def _target(context, spec, kind):
         from . import button_ui as BU
         bid = context.scene.ac9_button_active
         return bid if BU._find(spec, bid) is not None else None
+    if kind == 'PIN' and spec is not None:            # Lists > Pins (pin_list.py): the chosen pin's id
+        from . import pin_paint as PP
+        return PP.active_id(context) or None
     if kind == 'MEASURE':
         from . import measure_edit as MEE, measure_tool as MT
         picked = MEE.selected(context)
@@ -291,11 +294,14 @@ def _selected_piece(context, spec):
 
 
 def resolve(context, spec):
-    """'MEASURE', 'INTERNAL', 'EDGES', 'BUTTON', 'FABRIC', 'SEAM', 'PIECE' or 'GARMENT': what the Tool tab shows."""
+    """'MEASURE', 'INTERNAL', 'EDGES', 'BUTTON', 'PIN', 'FABRIC', 'SEAM', 'PIECE' or 'GARMENT': what the Tool tab
+    shows."""
     record = _record(context)
     k = record.get('kind') if record.get('owner') == _owner(context) else None
     if k in ('FABRIC', 'BOND') and focused_item(spec, k, context) is not None:
         return k
+    if k == 'PIN' and _target(context, spec, k) is not None:
+        return k        # the chosen pin, whichever it is now (Ctrl+Z, a group picked on the canvas, painting started)
     if k is not None and k not in ('FABRIC', 'BOND'):
         current = _target(context, spec, k)
         if current is not None and current == record.get('item'):
@@ -432,7 +438,9 @@ class AC9_PT_ToolGarment(_ToolTab, bpy.types.Panel):
         # pieces hidden in 3D are still simulated: said with the counts, Show All beside it (it was under the run's
         # buttons, user 2026-11-29: not the place)
         U.draw_hidden_note(info, context, spec)
+        U.draw_placed_state(info, context, spec)
         layout.separator(type='LINE')
+        draw_garment_actions(layout, context, spec)
         # ---- fabric and material: the pieces' defaults
         try:
             fab = bpy.types.UILayout.enum_item_name(props, "garment_fabric", props.garment_fabric)
@@ -472,6 +480,38 @@ class AC9_PT_ToolGarment(_ToolTab, bpy.types.Panel):
                         tx("None"), default_closed=False)
             if body is not None and not U.draw_result(body, spec):
                 body.label(text_ctxt=CTX, text="No result yet", icon='INFO')
+
+
+# What acts on the whole garment while no piece is selected (each of these takes the selected pieces, else all): the
+# sidebar's 3D Placement panel had them (user 2026-12-11, DECISIONS cloth-sim-panel-roles-2026-12-11)
+GARMENT_ACTIONS = (("Back to Adjusted Shape", "ac9_cloth_sim.reset"),
+                   ("Back to Placed Shape", "ac9_cloth_sim.reset_placed"),
+                   ("Back to Flat", "ac9_cloth_sim.clear_placement"),
+                   (None, "ac9_cloth_sim.unplace"))     # None: core/spec.UNPLACE_NAME
+
+
+def garment_action_rows():
+    """[(label, operator)] of GARMENT_ACTIONS: all of them, one that cannot run now grayed with its reason (as a
+    piece's Actions, user 2026-12-15)."""
+    from .core import spec as S
+    return [(label or S.UNPLACE_NAME, op) for label, op in GARMENT_ACTIONS]
+
+
+def draw_garment_actions(layout, context, spec):
+    """The garment's Actions, open (as a piece's): only while no piece is selected, where each acts on all."""
+    if spec is None or SEL.pieces(context):
+        return
+    rows = garment_action_rows()
+    if not rows:
+        return
+    col = layout.box().column()               # framed, as a piece's Actions
+    col.enabled = not U.live_running()
+    col.label(text_ctxt=CTX, text="Actions", icon='TOOL_SETTINGS')
+    col.operator_context = 'INVOKE_DEFAULT'
+    g = col.grid_flow(row_major=True, columns=2, even_columns=True, align=True)
+    for label, op in rows:
+        g.operator(op, text=tx(label))
+    layout.separator()
 
 
 def fold(layout, idname, label, summary='', icon='NONE', alert=False, default_closed=True):
@@ -566,8 +606,12 @@ class AC9_PT_ToolPiece(_ToolTab, bpy.types.Panel):
         hits = _piece_hits(spec, name)
         from . import icons as IC_
         draw_actions(layout, context, spec, hits[:1], enabled=not U.live_running(), title="Actions (Pattern)")
+        # a piece not placed yet: Part to Seam only (it carries the piece onto the placed ones it is sewn to). The
+        # Back to rows act on every placed piece when the selected one is not placed: under this piece's Actions they
+        # would read as acting on it (Fable merge review 2026-12-15)
+        unplaced = hits[1:2] == [('placed', name, None)] and name not in spec.get('placement', {})
         draw_actions(layout, context, spec, hits[1:], enabled=not U.live_running(), title="Actions (3D Placement)",
-                     icon_value=IC_.value(IC_.PLACEMENT))
+                     icon_value=IC_.value(IC_.PLACEMENT), ops=UNPLACED_OPS if unplaced else None)
         # several pieces selected: each field shows this (the active) piece's value, its label says "mixed" in red
         # when the selected differ, a change sets them all (user 2026-10-20; the label, not a label beside the field,
         # so the field keeps its width: Fable UI review 2026-10-21)
@@ -819,6 +863,9 @@ class AC9_PT_ToolPiece(_ToolTab, bpy.types.Panel):
                   container=layout, eligible=eligible)
             with_button("piece_tilt", "Tilt (deg)", lambda n: placements.get(n, {}).get('tilt', 0.),
                         "ac9_cloth_sim.flip_up_down", eligible)
+        if all_placed:
+            # turned over where it is: flat, its back up; round a guide, onto its inside, face in (user 2026-12-11)
+            layout.operator("ac9_cloth_sim.flip_over", icon='UV_SYNC_SELECT')
         # how it goes round (user 2026-11-22): Ends on every placed piece; Overlap only when one end is over the
         # other, Stretch only when closed. Roles do not decide it
         from . import properties as P
@@ -854,19 +901,29 @@ def _piece_hits(spec, name):
     g = D.garment(spec)
     if g is not None and D.has_result(g) and name in D.garment_pieces(g):
         return [('piece', name), ('garment', name)]
-    if name in spec.get('placement', {}):
+    if name in spec.get('placement', {}) or spec.get('placement'):
+        # not placed itself but others are: its 3D actions still show, grayed with their reasons where they cannot run
+        # (Part to Seam can: it carries a piece sewn to placed ones; Fable review 2026-12-15)
         return [('piece', name), ('placed', name, None)]
     return [('piece', name)]
 
 
-def draw_actions(layout, context, spec, hits, enabled=True, title="Actions", icon_value=0):
+# the 3D Placement actions a piece not placed yet shows (the others want it placed, or act on every placed piece)
+UNPLACED_OPS = frozenset({'ac9_cloth_sim.move_to_seam'})
+
+
+def draw_actions(layout, context, spec, hits, enabled=True, title="Actions", icon_value=0, ops=None):
     """The Actions of the selected thing: the right-click menu's rows that need no cursor (draft_tool.panel_rows, one
     table). Never folded (user 2026-11-29: wherever a piece, line or seam is picked, its Actions are open)."""
     from . import draft_tool as DT
     rows = DT.panel_rows(spec, [h for h in hits if h]) if spec is not None else []
+    if ops is not None:                               # only these operators (a piece not placed yet)
+        rows = [r for r in rows if r is not None and r[1] in ops]
     if not rows:
         return
-    col = layout.column()
+    # framed: a group of buttons apart from the fields above and below (user 2026-12-15: the thin lines between the
+    # sections did not show where one ended)
+    col = layout.box().column()
     col.enabled = enabled
     if icon_value:
         col.label(text_ctxt=CTX, text=title, icon_value=icon_value)
@@ -879,7 +936,7 @@ def draw_actions(layout, context, spec, hits, enabled=True, title="Actions", ico
             o = g.operator(op, text=tx(label))
             for k, v in list(DT.action_kwargs(action).items()) + [(k, v) for k, v in props.items() if k != '_invoke']:
                 setattr(o, k, v)
-    layout.separator(type='LINE')
+    layout.separator()
 
 
 def _groups(rows):
@@ -1205,6 +1262,21 @@ class AC9_PT_ToolSeamBlend(_ToolTab, bpy.types.Panel):
         blend_ui.AC9_PT_SimBlend.draw(self, context)
 
 
+class AC9_PT_ToolGuide(_ToolTab, bpy.types.Panel):
+    """The guide picked in Edit Guides (guide_edit.py): its name, radius, length, Remove, Make a Pair (user
+    2026-12-11: no list of guides; picked and changed in the 3D view and here)."""
+    bl_label = "AC9 Guide"
+
+    @classmethod
+    def poll(cls, context):
+        from . import guide_edit as GE
+        return _base_poll(context) and GE.editing() and bool(GE.picked())
+
+    def draw(self, context):
+        from . import guide_edit as GE
+        GE.draw_tool_tab(self.layout, context)
+
+
 class AC9_PT_ToolMeasure(_ToolTab, bpy.types.Panel):
     """The measurement picked on the body or the pattern, or in Lists > Tapes (measure_edit.py)."""
     bl_label = "AC9 Measurement"
@@ -1259,7 +1331,7 @@ class AC9_PT_ToolEdges(_ToolTab, bpy.types.Panel):
         DT.draw_edges_tab(self.layout, context)
 
 
-CLASSES = (AC9_PT_ToolRun, AC9_PT_ToolMeasure, AC9_PT_ToolButton, AC9_PT_ToolInternal, AC9_PT_ToolEdges, AC9_PT_ToolFabric, AC9_PT_ToolInterlining, AC9_PT_ToolGarment, AC9_PT_ToolPiece,
+CLASSES = (AC9_PT_ToolRun, AC9_PT_ToolGuide, AC9_PT_ToolMeasure, AC9_PT_ToolButton, AC9_PT_ToolInternal, AC9_PT_ToolEdges, AC9_PT_ToolFabric, AC9_PT_ToolInterlining, AC9_PT_ToolGarment, AC9_PT_ToolPiece,
            AC9_PT_ToolSeam, AC9_PT_ToolSeamWalk, AC9_PT_ToolSeamBlend)
 
 

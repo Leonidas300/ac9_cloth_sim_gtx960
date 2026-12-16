@@ -21,6 +21,12 @@ G = load(ROOT/'tests/generate_overlay_reference.py', 'overlay_generator_test')
 
 
 class DisplayPolicy(unittest.TestCase):
+    def test_preparation_status_is_in_both_views_outside_the_decoration_switch(self):
+        self.assertTrue(P.preparation_notice_in('PATTERN'))
+        self.assertTrue(P.preparation_notice_in('WORLD'))
+        self.assertFalse(P.PREPARATION_NOTICE['follows_master'])
+        self.assertIn('Preparation status / 準備状態: Pattern & 3D',P.reference())
+
     def test_user_terms_match_the_sidebar_and_do_not_translate_tool(self):
         ja=G.load(ROOT/'i18n_ja.py','overlay_terms_ja')
         names={**ja.JA,**ja.JA_CTX}
@@ -38,7 +44,7 @@ class DisplayPolicy(unittest.TestCase):
     def test_every_stored_control_and_action_is_classified_once(self):
         self.assertEqual(len(P.ENTRIES), len(P.BY_KEY))
         old = {'show_overlay', 'show_pattern_seams_always', 'show_lengths', 'show_notches',
-               'show_piece_colors', 'show_fabric_colors', 'show_names', 'show_pattern_grid', 'show_internal_3d',
+               'show_piece_colors', 'show_fabric_colors', 'show_names', 'show_pattern_grid', 'show_internal_3d', 'show_pins', 'show_back_hatch',
                'diagnosis_display', 'show_guides', 'show', 'show_body', 'show_silhouette_avatar',
                'show_silhouette_collisions', 'silhouette_position', 'show_thickness', 'thickness_side',
                'show_garment_3d', 'show_body_3d', 'show_others_3d', 'show_garment_wire'}
@@ -167,7 +173,9 @@ class DisplayPolicy(unittest.TestCase):
             if 'tests' in path.parts or path.name in allowed:
                 continue
             for key in P.MASTER_KEYS.values():
-                self.assertNotIn('.'+key, path.read_text(encoding='utf-8').replace('.'+key+'_', ''),
+                # Blender's own View3D overlay switch (space.overlay.show_overlays) is not the AC9 eye
+                src = path.read_text(encoding='utf-8').replace('.overlay.show_overlays', '')
+                self.assertNotIn('.'+key, src.replace('.'+key+'_', ''),
                                  f'{path.name} reads {key}: use overlay.master')
 
 

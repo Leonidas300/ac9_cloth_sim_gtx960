@@ -42,7 +42,7 @@ class OverlayDisplay(unittest.TestCase):
     def test_both_entrances_have_identical_controls(self):
         a=self.draw(True);b=self.draw(False)
         self.assertEqual(self.props(a),self.props(b))
-        self.assertEqual(len(self.props(a)),17)   # two eyes + 15 rows; the thickness is the 3D header's (view_show)
+        self.assertEqual(len(self.props(a)),19)   # two eyes + 17 rows (Pins, 12/15); the thickness is the 3D header's (view_show)
         self.assertTrue(any(r[:2]==('label',P.PATTERN_ACTION) for r in b))
     def test_each_view_has_its_eye_and_its_rows(self):
         every=set(self.props(self.draw()))

@@ -80,6 +80,12 @@ class CopyPlacement:
 
     def _copy_hint(self, context):
         context.workspace.status_text_set(tx("Copy: click in the pattern view to place; Esc / right click: cancel"))
+        # the next step where the click goes (the pattern view), one line in the other 3D views: started from the
+        # 3D view the status bar alone was missed (user 2026-12-10, say.py)
+        from . import say
+        say.next_step(context, self, ["Copy: click in the pattern view to place; Esc / right click: cancel"],
+                      where=VV.allows_pattern, elsewhere="Copy: click in the pattern view",
+                      alive=lambda: _active is self)
 
     def _copy_update(self, context, event):
         from . import draft_tool as DT
@@ -126,6 +132,8 @@ class CopyPlacement:
         if _active is self:
             _active = None
         context.workspace.status_text_set(None)
+        from . import say
+        say.clear(self)
         DT._redraw_views()
 
     def cancel(self, context):

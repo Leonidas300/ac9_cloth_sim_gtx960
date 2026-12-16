@@ -34,6 +34,8 @@ class ChangelogPages(unittest.TestCase):
     def test_real_ui_name_and_sample_numbers(self):
         self.node("c.checkTerms('「セットアップ」「自己接触」「完了: 27 秒、47 フレーム」', '| Setup | セットアップ |\\n| Done | 完了: {0} 秒、{1} フレーム |')")
         self.node("c.checkTerms('「準備」', '| Setup | セットアップ |')", False)
+        # only the newest version's section is checked: an older one keeps the names of its day
+        self.node("if (c.newestSection('# x\\n\\n## 0.7.0 — d\\n\\n「新」\\n\\n## 0.6.0 — d\\n\\n「旧」\\n') !== '## 0.7.0 — d\\n\\n「新」\\n\\n') process.exit(1)")
 
     def test_candidate_versions_and_names(self):
         self.node('c.generateChangelogPages(' + json.dumps(str(ROOT)) + ')')

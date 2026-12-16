@@ -44,7 +44,13 @@ class AC9_OT_SimMatchNotches(bpy.types.Operator):
     @classmethod
     def poll(cls, context):
         spec, _ = store.get(context)
-        return store.active_seam(context, spec) is not None
+        if spec is None:
+            cls.poll_message_set(tx("No pattern yet: Import BOM, or draw a piece"))
+            return False
+        if store.active_seam(context, spec) is None:
+            cls.poll_message_set(tx("Select a seam first"))
+            return False
+        return True
 
     def execute(self, context):
         spec, _ = store.get(context)

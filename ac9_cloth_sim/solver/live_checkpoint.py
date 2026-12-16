@@ -155,7 +155,7 @@ def save(path, g, frame):
         validate_config(g['cfg'])
         audited = audited | {'fast_live','fast_live_contract','graph','self_contact',
                              'soft_contact_mu','soft_contact_kd','body_kd','stitch_delay',
-                             'fold_ramp','grab_mode','init_from','init_from_pieces','drop_arms'}
+                             'fold_ramp','grab_mode','init_from','init_from_pieces'}
     unknown=set(g['cfg'])-audited
     if g['cfg'].get('experimental_fold_terminal') and g.get('TERMINAL_FIELD_STATE') is not None:
         unknown.discard('experimental_fold_terminal')

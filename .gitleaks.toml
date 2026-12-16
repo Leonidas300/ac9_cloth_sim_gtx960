@@ -7,3 +7,10 @@ condition = "AND"
 paths = ['''^(ac9_cloth_sim/)?tests/context_contracts\.json$''']
 regexTarget = "line"
 regexes = ['''^\s*"REVIEWED_AST:ipoint_key:[0-9a-f]{64}",?\s*$''']
+
+[[allowlists]]
+description = "Page view counter site token for the docs site: public by design, embedded in every page"
+condition = "AND"
+paths = ['''^website/docusaurus\.config\.ts$''']
+regexTarget = "line"
+regexes = ['''^\s*analyticsToken: '[0-9a-f]{32}',\s*$''']

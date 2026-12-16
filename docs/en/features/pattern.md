@@ -5,7 +5,7 @@ sidebar_position: 5
 
 # Draw and edit patterns
 
-Choose a tool according to whether you want to draw a new pattern or edit an existing one. Tools are available in the sidebar's **Pattern** panel and in the toolbar at the left of the pattern view.
+Choose a tool according to whether you want to draw a new pattern or edit an existing one. Choose them in the toolbar at the left of the pattern view (they are also under **Tools** in the sidebar's **Pattern** panel).
 
 ## Draw a new pattern
 
@@ -28,7 +28,7 @@ Continue to [Drawing pieces and internal lines](#draw-pieces-and-lines). For a c
 
 Imported and hand-drawn patterns use the same editing tools. Select a tool and move the pointer over the pattern; targets the tool can work on are highlighted.
 
-![The Pattern panel, where you choose drawing and editing tools](../img/d_pattern_panel.png)
+![The pattern view toolbar, where you choose drawing and editing tools](../img/d_toolbar.png)
 
 ### Try moving a corner
 
@@ -38,7 +38,7 @@ Imported and hand-drawn patterns use the same editing tools. Select a tool and m
 
 First check that the outline has changed in the pattern view. To carry the edit to an already placed or simulated piece, press **Update 3D** in **AC9 Run** on the Properties editor. The next **Simulate** also carries it over. With **3D Follows Edits** on, each edit is carried over automatically.
 
-**Updating 3D changes the shape; it does not settle the cloth.** Run Simulate to settle it. Moving or rotating a whole piece in the pattern view is separate from moving the garment in 3D.
+**Updating 3D changes the shape. Press Simulate to recalculate the garment shape for the edited pattern.** Moving or rotating a whole piece in the pattern view is separate from moving the garment in 3D.
 
 ### Units and dimensions
 
@@ -82,7 +82,7 @@ While a selection frame exists, G/R/S transforms that selection even when the cu
 | N | Places a notch. You can slide a placed notch by dragging. |
 | Right-click | Everything for what is under the cursor. Besides the keys above: **Add Dart** on an outline edge, **Move Dart** on a dart, **Parallel Line** on an outline edge (a dialog asks the distance and how many first). |
 | Shift+D | Copies the selected pieces (or the piece under the cursor); the copies follow the mouse until you click. |
-| X or Delete | Deletes the corner, intermediate internal node, or notch under the cursor. Deleting a single internal span is unavailable; select the complete line with Whole Pieces to delete it. |
+| X or Delete | Deletes the corner, internal line point (an end too) or notch under the cursor, or all the picked ones. A line keeps at least 2 points. To delete a whole internal line, right-click it and choose Delete Whole Line. |
 
 - Snapping (on by default, Ctrl turns it off): when you move something, the distance (mm) to the outline and internal lines of the same piece appears, and it snaps to the center, equal spacing, and equal distance. When you move a whole piece, it aligns with the corners of other pieces.
 - Dimensions: lengths appear on the edges and lines under the cursor, and the selected items show their length and the distance to their surroundings. **Numeric Input...** in the Properties editor moves the selected line or edge by a number: X and Y from where it is, or the distance to its surroundings. On a whole piece or a closed internal shape (right-click), it also has **Width** and **Height**: type the size, and it scales about its middle. Seam numbers appear only on the edge or line under the cursor.
@@ -110,12 +110,13 @@ Explicit snapping to outline corners or outline-edge interiors still reconnects 
 - Later, with **Edit Pieces**, you can add points (K), move them, delete them (X), and turn them into curves (C) on a drawn internal line.
 - For a closed shape: the hole and the two Clone items are in the **Actions** of Properties editor > "AC9 Internal Line" and in the right-click menu; picked with Whole Pieces, **Delete** (the whole line) is there too. A shape made a hole reads "A hole" in the Properties editor.
   - **Convert to Hole**: makes the inside of the shape a hole (the cloth is removed). Press it again to fill it (**Fill Hole**). Shapes that touch or cross the outline, overlap other holes, or have a fold or elastic attached cannot be made into a hole. Shapes in a left/right pair and on the opposite side of the center line change together.
-  - **Clone as Pattern**: makes a new piece with the same shape as the figure (for example, making a pocket from the position where you drew it). The fabric is the same as the original piece, it has no seams, and it is unplaced in 3D. Move the pointer into the pattern view and click to place the copy. The figure remains in the original piece.
-  - **Clone as Pattern (+Sew)**: makes it the same way, and also sews an edge of the new piece to a section of the figure. If the original piece is placed, the new piece also attaches on top of it in 3D.
-- **Duplicate** in **Selected Pieces**: copies the selected pieces. Move the pointer into the pattern view and click to place the copies. Seams between the copied pieces are copied too. Copies are independent and unplaced in 3D, so place them with **3D Placement**.
+  - **Clone as Pattern**: makes a new piece with the same shape as the figure (for example, making a pocket from the position where you drew it). The fabric is the same as the original piece, and it has no seams. Move the pointer into the pattern view and click to place the copy. The figure remains in the original piece.
+  - **Clone as Pattern (+Sew)**: makes it the same way, and also sews an edge of the new piece to a section of the figure.
+- **Duplicate** (a piece's right-click menu, or **AC9 Piece > Actions (Pattern)** in the Properties editor): copies the selected pieces. Move the pointer into the pattern view and click to place the copies. Seams between the copied pieces are copied too. You can edit the copies independently.
 - Duplicate, Mirror Copy, Clone as Pattern and Clone as Pattern (+Sew) use the same click placement from buttons, context menus and Shift+D. Multiple copies move as one group, with the center of the copy corresponding to the active source piece at the pointer. Before the click, Esc or right click cancels the entire copy. After confirmation, one Undo removes the complete copy operation. Positioning on the pattern is separate from 3D placement.
-- **Delete** in **Selected Pieces**: deletes the selected pieces. Their seams, placement, and fold lines are deleted along with them.
+- **Delete Piece** (a piece's right-click menu, or **AC9 Piece > Actions (Pattern)** in the Properties editor): deletes the selected pieces. Their seams, placement, and fold lines are deleted along with them.
 
+With **Duplicate** and both **Clone as Pattern** options, a copy of a placed piece appears slightly outside the original, following its shape. If the original is unplaced, use **3D Placement**. Copies made during simulation appear in 3D at the next simulation start or when you press **Update 3D**.
 
 See [Folds](fold-roles.md) for internal-line fold settings and the conditions for changes during Simulate.
 
@@ -127,9 +128,10 @@ See [Pairs and Center-Line Symmetry](pairs.md) for Mirror Copy, Symmetric Edit a
 
 ## Reflecting an edited pattern on the dressed garment
 
-When pattern edits reach 3D depends on **3D Follows Edits**. Off by default, it leaves the adjusted and dressed shapes unchanged until **Update 3D** or the next **Simulate**. When on, each edit is reflected. Carrying the shape over alone does not settle the cloth. Pressing **Simulate** continues the calculation from the current shape of the garment, and the whole garment settles into the edited pattern (see the "Run" section). If the shape cannot be carried over (the cloth flips over, the area becomes 0), it stops and shows the reason.
+When pattern edits reach 3D depends on **3D Follows Edits**. With the default setting off, moving points or edges leaves the adjusted and dressed shapes unchanged until **Update 3D** or the next **Simulate**. When on, each edit updates the garment in 3D. Press **Simulate** to recalculate the garment shape for the edited pattern. The [simulation](run.md) continues from the current shape. If the shape cannot be carried over (the cloth flips over, the area becomes 0), it stops and shows the reason.
 
-- **3D Follows Edits** (in **AC9 Run** on the Properties editor, below the run buttons): off by default. While it is off, pattern edits go only into the pattern, and the dressed garment and the adjusted shape wait as they are until the next run (you can keep editing the pattern without waiting for 3D). Press it to carry each edit to 3D as described above (each edit then takes a moment).
+- **3D Follows Edits** is below the run buttons in **AC9 Run** in the Properties editor. With it off, you can keep editing without waiting for 3D updates. With it on, each update takes a moment.
+- **Cut Along Line** and outline extensions update 3D immediately even when the setting is off. Any pending edits are applied at the same time.
 - If there are edits waiting, **Update 3D** next to it turns red and "3D not updated" appears in the tool's options row. Press **Update 3D**, press **3D Follows Edits** again, or run the next **Simulate**, and they are all carried to 3D together (no physics calculation).
 
 
@@ -145,11 +147,18 @@ With Edit Pieces, point at an outline edge and press N to add a sewing alignment
 
 ## Add a dart
 
-In Edit Pieces, right-click an outline edge and choose Add Dart. A dart takes up a wedge of fabric to form volume. Use Move Dart to reposition it.
+A dart takes up a wedge of fabric to form volume. Use **Move Dart** to reposition it.
+
+- Add a dart in **Edit Pieces**: right-click an outline edge and choose **Add Dart**. The mouth runs along the outline, and the apex goes straight inward. The seam that sews the legs together is created at the same time.
+- When you select a dart's seam in **Seams**, the dart's angle and leg length appear below it. **Move** moves the selected dart to the outline point you click (the outline in between rotates around the apex, and the angle does not change). **Fold** shows the outline of the shape with the dart closed as a dotted line. If the outline would have a kink when sewn, **True Mouth** appears, and pressing it makes the mouth a shape that connects smoothly when sewn.
+
+[![Add a dart during symmetric editing, preview its width and length, and apply](../../ja/img/dart.gif)](../../ja/img/dart.gif)
+
+With symmetric editing enabled, right-click the side edge to add a dart. Preview its width and length, then apply to create darts and seams on both sides.
 
 ## Cut or spread along an internal line
 
-Cutting a dressed shape with **3D Follows Edits** off keeps the existing drape pending an update. After saving and reopening, **Update 3D** transfers that drape to both children. A 3D move or rotation undoes and redoes the garment and handle together, including the displayed frame and cache state.
+When you use **Cut Along Line** on a dressed piece, both resulting pieces retain the original drape. A 3D move or rotation undoes and redoes the garment and handle together, including the displayed frame and cache state.
 
 In Edit Pieces, right-click the middle of an internal-line segment to use Cut Along Line, Slash and Spread, or Parallel Line. Each command targets the **entire internal line containing the clicked segment**. Selecting contiguous or separate segments, or multiple lines, does not batch these commands. Separate line IDs are not joined when their endpoints touch.
 
@@ -161,8 +170,6 @@ When To the Outline is off and an offset would leave the piece, the preview expl
 
 Endpoints and intermediate vertices have point menus; open these three commands from a segment's middle. Whole Pieces retains its move, rotate, scale, and delete operations rather than these three commands.
 
-- Add a dart in **Edit Pieces**: right-click an outline edge and choose **Add Dart**. The mouth runs along the outline, and the apex goes straight inward. The seam that sews the legs together is created at the same time.
-- When you select a dart's seam in **Seams**, the dart's angle and leg length appear below it. **Move** moves the selected dart to the outline point you click (the outline in between rotates around the apex, and the angle does not change). **Fold** shows the outline of the shape with the dart closed as a dotted line. If the outline would have a kink when sewn, **True Mouth** appears, and pressing it makes the mouth a shape that connects smoothly when sewn.
 - When you open an internal line with **Slash and Spread**, you can choose flare (opens like a fan around one end of the line) or gathers (opens in parallel, perpendicular to the line). A dialog asks the amount, the way it opens, the hinge end and the side that moves (A / B) first.
 
 ## Buttons (Fasteners)
@@ -171,7 +178,7 @@ Endpoints and intermediate vertices have point menus; open these three commands 
 
 A button is not a seam. It pulls the button and the buttonhole together only during the simulation to fasten them. Remove it and run **Simulate**, and it opens.
 
-- **Add Buttons** (the toolbar on the left, or the **Pattern** panel): click where the button goes, then where its hole goes. On a left/right pair, a click near the mirror point snaps the hole there (Ctrl: no snapping). Enter leaves it without a hole (for show). In the tool settings at the top, choose the style, **Placing** (**One** / **Line**) and **Hole** (**Click** / **None**).
+- **Add Buttons** (the toolbar on the left, or **Tools** in the **Pattern** panel): click where the button goes, then where its hole goes. On a left/right pair, a click near the mirror point snaps the hole there (Ctrl: no snapping). Enter leaves it without a hole (for show). In the tool settings at the top, choose the style, **Placing** (**One** / **Line**) and **Hole** (**Click** / **None**).
 - **Line**: bring the cursor near an internal line or an outline edge and the row's shadow appears. Click to place the row, then click where the first hole goes and the holes are placed in the same row. **Count**, **From Top**, **From Bottom**, **Spacing** (0: spread evenly from top to bottom) and **Inset** (on an edge, the distance from it) are in the tool settings.
 - **Edit Buttons**: click buttons (circles) and holes (squares) to select them (Shift adds, a drag on nothing box-selects) and drag to move them. A snapped hole follows its button. X / Delete removes, right-click fastens or unfastens.
 - The selected button's settings are in **AC9 Button** on the Properties editor. The list is in the **Fasteners** tab of **Lists**.

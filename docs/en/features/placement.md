@@ -9,13 +9,15 @@ Place the flat pattern around the body and prepare its starting shape for sewing
 
 <iframe class="manual-video" width="640" height="360" src="https://www.youtube.com/embed/iIVDpzvoz5w?cc_load_policy=1&amp;cc_lang_pref=en&amp;hl=en&amp;playsinline=1" title="AC9 Cloth Sim: placing pieces in 3D" loading="lazy" referrerpolicy="strict-origin-when-cross-origin" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen></iframe>
 
+※ Button locations changed in 0.7.0. You can find **3D Placement** in the toolbar on the left edge of the 3D view. Actions for selected pieces are available in the right-click menu or the **Tool** tab on the right. See [Find Your Way Around the Work Screen](screen.md) for details.
+
 [Watch on YouTube](https://www.youtube.com/watch?v=iIVDpzvoz5w)
 
 If the video plays in Japanese, choose **Settings → Audio track → English** in the player.
 
 | What you want to do | Where to start |
 |---|---|
-| Place pieces around a body for the first time | [Body and guides](#body-and-guides), then [placing pieces](#place-pieces) |
+| Place pieces around a body for the first time | [Body and guides](body-and-guides.md), then [placing pieces](#place-pieces) |
 | Check penetration or overlapping cloth | [Diagnosis](#diagnosis) |
 | Move a piece toward its sewing partner or tidy its shape | [Preparing the shape](#prepare-shape) |
 | Return to a previous placement or flatten a piece | [Restore operations](#restore-shapes) |
@@ -35,27 +37,24 @@ The same piece has different shapes at different stages.
 
 ![The same sleeve as pattern, placed, adjusted and simulated shapes](../img/concept_shapes.png)
 
-Without further adjustments the placed and adjusted shapes coincide. Before [restoring](#restore-shapes), decide which hand adjustments to retain.
+The diagram compares four shapes of the same sleeve. Without further adjustments the placed and adjusted shapes coincide. Before [restoring](#restore-shapes), decide which hand adjustments to retain.
 
 
 ## Set the body and guides {#body-and-guides}
 
-1. In the **Body** panel, choose the body mesh. Use the eyedropper to pick it in the 3D view, or choose its name.
-2. Check that cylindrical **guides** surround the torso, neck, arms, and legs. They are created automatically when both the garment and body are set.
-3. To rebuild them, press **Detect**. Use an upright avatar facing **−Y**.
+Choosing the body, the automatic guides and editing guides are in [Body and guides](body-and-guides.md).
 
-To adjust a guide, press **Edit Guides** in Placement. Use **G** to move it, **R** to tilt it, and **S** to change its width. Scaling along its axis changes its length. With **L/R together** on, the opposite arm or leg guide follows as a mirror image. Press **Done** when finished.
+### Add and remove guides {#add-guides}
 
-Edited guides are reused for new garments made with that body. Existing other garments keep their own guides. If you change the body's pose or shape, guides are detected from its shape again.
-
-After switching bodies, a garment with placed pieces keeps its previous guides. Press Detect to fit them to the new body. The placed pieces are rebuilt on the new guides, retaining their hand-movement offsets.
+Adding and removing cylinder and box guides is in [Body and guides](body-and-guides.md#add-guides).
 
 ## Place pieces around the body {#place-pieces}
 
-1. Choose **3D Placement** in the Placement panel or left toolbar.
+1. Choose **3D Placement** in the left toolbar.
 2. Click a piece in the pattern view. **Shift+click** adds pieces to the selection.
-3. In the 3D view, point at the desired guide.
-4. **Press and drag from the guide**, then release at the desired location. While dragging, move around or along the cylinder. **Esc/right-click** cancels.
+3. In the 3D view, point at the desired guide. Before you click, the area the pieces would go on and their outline show faintly. When they snap to a center line, that line shows in white.
+4. **Click** where you want them. To set the position before letting go, press and move (on a cylinder, moving along its axis changes the height and moving across it goes around). Hold **Ctrl** to turn snapping off.
+5. Placing deselects the pieces. **Esc** deselects them without placing; so does a **right-click** while they follow the cursor (otherwise a right-click opens the menu).
 
 ![Pieces placed around the front, back, arms, and neck](../img/fg_placed.png)
 
@@ -63,7 +62,12 @@ The shape visible when you release is the starting shape for simulation. Check f
 
 ### Reposition and adjust
 
-- Drag again with 3D Placement to place a piece again. Placing it on a guide resets free movement and rotation made with G, R, or the gizmo, while retaining placement tilt and fold settings. Selecting alone or cancelling does not reset them.
+[![Click to place a piece, select it again, and drag to adjust it](../../ja/img/placement-adjust-labeled.gif)](../../ja/img/placement-adjust-labeled.gif)
+
+This example places a piece with a click, selects it again, then drags and releases to confirm its new position.
+
+- To reposition a piece, click it in 3D, then click its new location.
+- Press on a placed piece and drag to slide it from where it is. Placing it on a guide resets free movement and rotation made with G, R, or the gizmo, while retaining placement tilt and fold settings. Selecting alone or cancelling does not reset them.
 - Switch to **Whole Pieces** to adjust in 3D with the gizmo, **G**, or **R**. **W** switches the gizmo between movement and rotation.
 - For height or tilt adjustments, open **3D Placement** in the selected piece's Properties editor. Enter free movement and rotation under **Location & Rotation** after placement.
 - Multiple pieces are placed as a group, preserving their pattern arrangement. Box-select with Whole Pieces by dragging from empty space; Shift adds and Ctrl subtracts.
@@ -72,6 +76,14 @@ The shape visible when you release is the starting shape for simulation. Check f
 To place a simulated piece again, first use **Back to Adjusted Shape**. For moving it while keeping the simulated shape, see [hand edits after simulation](#after-simulation).
 
 See the [3D Placement settings table](placement.md#piece-placement-settings) for ends, wrap, height and related controls.
+
+### Place inside a guide
+
+Turn **Inside** on to pass through the near face and place the piece on the inside of the far face.
+
+[![Switch between outside and inside placement on a cylinder guide](../../ja/img/inside.gif)](../../ja/img/inside.gif)
+
+This example uses a cylinder guide without a body and compares the outside and inside previews before confirming.
 
 ## Place pieces flat {#flat-placement}
 
@@ -97,91 +109,6 @@ Use **Orientation** in the Properties editor to rotate on that surface. At 0°, 
 On the ground, pieces snap near the center. Left/right pairs snap to Y = 0, front/back pairs to X = 0, and individual pieces to both. Holding **Ctrl** disables snapping.
 
 Placed flat pieces can be simulated without a body. Turn **Floor (Z = 0)** on in AC9 Run to provide a floor for the cloth; this does not add an object to the scene. With no body, collision object, or floor, it sews without gravity, stops, and displays a reason.
-
-<a id="read-the-result"></a>
-
-<a id="switch-the-display"></a>
-
-<a id="when-to-diagnose-again"></a>
-
-<a id="scope-and-limits-of-diagnosis"></a>
-
-## Diagnose placed and simulated shapes {#diagnosis}
-
-Use [diagnosis](diagnosis.md) to inspect a placed or simulated shape without moving it.
-
-### Diagnosis examples
-
-See the [diagnosis examples](diagnosis.md#diagnosis-examples) for marks, surface colors, candidates and unchecked results.
-
-## Prepare the shape before simulation {#prepare-shape}
-
-These tools prepare a starting shape without physics calculation. Select the pieces first. If a simulated piece asks for Back to Adjusted Shape, return it before using the tool.
-
-| What you want to do | Tool | Check afterward |
-|---|---|---|
-| Bring a piece toward its sewing partner | Part to Seam | Resulting shape, reported gap, and stretch |
-| Move overlapping cloth to the outermost side | Move Outside | Destination and reported movement distance |
-| Move out of the body and restore edge lengths | Settle | Diagnose remaining penetration and intersections |
-
-### Part to Seam
-
-1. Select the piece and press **Part to Seam**.
-2. Click a target. **Shift+click** adds/removes targets; **A** selects all partners.
-3. **Enter** applies; **Esc** cancels.
-
-The tool applies folds, brings sewing points to the selected partners, moves out of the body, and restores edge lengths, placing the piece 2 mm on its own side of the partner. Partners can be placed or simulated. Use Move Outside separately to move farther outward.
-
-**The target selection applies to this placement operation only. Other seams remain enabled for the next simulation.**
-
-If reaching the partner would require excessive stretch, such as more than 1.5 times, the tool keeps the shape and moves it near the selected targets, reporting the remaining gap. Simulate closes that seam. Collapsed triangles prevent application. Earlier hand placement, vertex edits, and folds are kept separately; repeating the tool does not overwrite that reference shape. After changing Fold Angle, run Part to Seam again.
-
-### Move Outside and Settle
-
-**Move Outside** keeps the selected cloth's current shape and moves it beyond the outermost overlapping cloth, passing through intervening cloth layers. It needs no sewing and works with placed or simulated shapes. It leaves 8 mm beyond the outermost cloth; pieces already at least 8 mm outside are not moved. A linked pair moves with its mirrored partner.
-
-If cloth intersections or body penetration remain at the destination, it moves farther in the same direction without changing the shape. The movement can therefore exceed 8 mm. If no clear outward direction is available at a fold-back, or a linked pair would still cross itself, it reports the reason and cancels. **Settle** moves out of the body and restores edge lengths. Diagnose afterward to check remaining penetration or intersections.
-
-
-## Choose a restore operation {#restore-shapes}
-
-Check which hand adjustments you need to retain before restoring. Off is a simulation state, not a way to remove placement.
-
-| Operation | Destination and retained information | What is removed; targets |
-|---|---|---|
-| Back to Adjusted Shape | After simulation, the adjusted starting shape including Part to Seam adjustments; before a simulation result exists, the shape before Part to Seam | Simulated result or the Part to Seam move. Earlier hand placement, vertex edits, and folds stay |
-| Back to Placed Shape | Shape rebuilt from current placement settings, on guides or flat | Hand movement and shape edits. Return simulated pieces to the adjusted shape first |
-| Back to Flat | Flattens at the current 3D location and orientation without moving the center | Curvature and hand adjustments. A simulated piece becomes a flat placed piece |
-| Return to Unplaced | Keeps pattern, internals, fold settings, notches, sewing, and fabric so you can place from 2D again | Selected pieces' 3D placement, movement, hand edits, and stored shapes |
-
-With nothing selected, the first three operations target the whole eligible set after confirmation. Return to Unplaced does nothing without selection; select all pieces to reset the whole garment. Linked partners return together. Return to Unplaced is unavailable during calculation and can be undone with **Ctrl+Z**.
-
-If restoration records are missing, or topology or pairing changed after Part to Seam, an unsafe restore shows a reason. Undo the changes or use Back to Placed Shape to place again. See [shape stages](#shape-stages) for the different shapes.
-
-![Shapes retained and adjustments removed by restore operations](../img/concept_restore.png)
-
-<a id="the-mirror-center-for-flat-placement"></a>
-
-## Change pair placement {#pair-placement}
-
-See [Pairs and Center-Line Symmetry](pairs.md#pair-placement) for linking, one-time copies and the mirror center for flat pairs.
-
-## Hand edits after simulation {#after-simulation}
-
-1. Choose **Whole Pieces**, **3D Placement**, or **Edit Pieces**, then click a simulated piece. A handle appears at its center. **Shift+click** adds pieces.
-2. Move or rotate the handle with **G/R** to correct its position.
-3. Press **Simulate** to continue from the current shape. Large moves of a sewn piece can be pulled back by its seams.
-
-Post-simulation edits affect the selected side, unlike linked placement. Newly added pieces appear in their placed shape and are sewn in the next simulation.
-
-A clicked location in 3D is marked by a red dot at the matching pattern location, and vice versa. Click empty space to clear the dots. Adding to selection or box-selecting leaves them in place.
-
-Selection clicks alone do not enter Undo history. **Ctrl+Z** undoes the preceding move or placement instead.
-
-
-## Experimental: Band on Edge
-
-**Band on Edge** is experimental. It places a thin band along a partner's sewn edge, including its width. Target selection is the same as Part to Seam.
 
 ## Adjust a piece's 3D Placement settings {#piece-placement-settings}
 
@@ -210,6 +137,93 @@ Use **Ends** to choose how to place the left and right ends. From left to right:
 Reducing **Wrap, Bottom** opens the hem in the placed shape. The left example follows the cylinder; the right uses **Wrap: 100%** and **Wrap, Bottom: 75%**.
 
 [![Wrap comparison: cylindrical placement on the left; Wrap 100% and Wrap, Bottom 75% on the right](../img/placement_wrap.jpg)](../img/placement_wrap.jpg)
+
+<a id="read-the-result"></a>
+
+<a id="switch-the-display"></a>
+
+<a id="when-to-diagnose-again"></a>
+
+<a id="scope-and-limits-of-diagnosis"></a>
+
+## Diagnose placed and simulated shapes {#diagnosis}
+
+Use [diagnosis](diagnosis.md) to inspect a placed or simulated shape without moving it.
+
+### Diagnosis examples
+
+See the [diagnosis examples](diagnosis.md#diagnosis-examples) for marks, surface colors, candidates and unchecked results.
+
+## Prepare the shape before simulation {#prepare-shape}
+
+These tools prepare a starting shape without physics calculation. Select the pieces first. The buttons are in a placed piece's right-click menu and in the Properties editor's **Tool** tab, **AC9 Piece > Actions (3D Placement)** (grayed when they cannot run; hover for the reason). If a simulated piece asks for Back to Adjusted Shape, return it before using the tool.
+
+| What you want to do | Tool | Check afterward |
+|---|---|---|
+| Bring a piece toward its sewing partner | Part to Seam | Resulting shape, reported gap, and stretch |
+| Move overlapping cloth outward | Move Outside | Destination and reported movement distance |
+| Move out of the body and restore edge lengths | Settle | Diagnose remaining penetration and intersections |
+
+### Part to Seam
+
+1. Select the piece and press **Part to Seam**.
+2. Click a target. **Shift+click** adds/removes targets; **A** selects all partners.
+3. **Enter** applies; **Esc** cancels.
+
+The tool applies folds, brings sewing points to the selected partners, moves out of the body, and restores edge lengths. Last, it moves the whole piece 8 mm outward with its shape kept, so it does not look like the same cloth as its partner; Simulate closes the seams. Partners can be placed or simulated. Press Move Outside to move it farther out.
+
+**The target selection applies to this placement operation only. Other seams remain enabled for the next simulation.**
+
+If reaching the partner would require excessive stretch, such as more than 1.5 times, the tool keeps the shape and moves it near the selected targets, reporting the remaining gap. Simulate closes that seam. Collapsed triangles prevent application. Earlier hand placement, vertex edits, and folds are kept separately; repeating the tool does not overwrite that reference shape. After changing Fold Angle, run Part to Seam again.
+
+### Move Outside and Settle
+
+**Move Outside** keeps the selected cloth's current shape and moves it 8 mm outward; press it again to move another 8 mm. Outward is the way the cloth faces, away from the body; for cloth wrapping the body, the way the body's nearest surface faces. Cloth that lands in the body or through other cloth is moved anyway, and a line at the upper left says so. It needs no sewing and works with placed or simulated shapes. A linked pair moves with its mirrored partner.
+
+**Settle** moves out of the body and restores edge lengths. Diagnose afterward to check remaining penetration or intersections.
+
+
+## Choose a restore operation {#restore-shapes}
+
+Check which hand adjustments you need to retain before restoring. Off is a simulation state, not a way to remove placement. The buttons for the selected pieces are in their right-click menu and **AC9 Piece > Actions (3D Placement)**; the ones for the whole garment are under **AC9 Garment > Actions**, shown with nothing selected.
+
+| Operation | Destination and retained information | What is removed; targets |
+|---|---|---|
+| Back to Adjusted Shape | After simulation, the adjusted starting shape including Part to Seam adjustments; before a simulation result exists, the shape before Part to Seam | Simulated result or the Part to Seam move. Earlier hand placement, vertex edits, and folds stay |
+| Back to Placed Shape | Shape rebuilt from current placement settings, on guides or flat | Hand movement and shape edits. Return simulated pieces to the adjusted shape first |
+| Back to Flat | Flattens at the current 3D location and orientation without moving the center | Curvature and hand adjustments. A simulated piece becomes a flat placed piece |
+| Return to Unplaced | Keeps pattern, internals, fold settings, notches, sewing, and fabric so you can place from 2D again | Selected pieces' 3D placement, movement, hand edits, and stored shapes |
+
+With nothing selected, all four operations target the whole eligible set after confirmation (Return to Unplaced: every placed piece). Linked partners return together. Return to Unplaced is unavailable during calculation and can be undone with **Ctrl+Z**.
+
+If restoration records are missing, or topology or pairing changed after Part to Seam, an unsafe restore shows a reason. Undo the changes or use Back to Placed Shape to place again. See [shape stages](#shape-stages) for the different shapes.
+
+The diagram below shows three ways to restore a shape. For what **Return to Unplaced** keeps and removes, see the last row of the table above.
+
+![Shapes retained and adjustments removed by restore operations](../img/concept_restore.png)
+
+<a id="the-mirror-center-for-flat-placement"></a>
+
+## Change pair placement {#pair-placement}
+
+See [Pairs and Center-Line Symmetry](pairs.md#pair-placement) for linking, one-time copies and the mirror center for flat pairs.
+
+## Hand edits after simulation {#after-simulation}
+
+1. Choose **Whole Pieces**, **3D Placement**, or **Edit Pieces**, then click a simulated piece. A handle appears at its center. **Shift+click** adds pieces.
+2. Move or rotate the handle with **G/R** to correct its position.
+3. Press **Simulate** to continue from the current shape. Large moves of a sewn piece can be pulled back by its seams.
+
+Post-simulation edits affect the selected side, unlike linked placement. Newly added pieces appear in their placed shape and are sewn in the next simulation.
+
+A clicked location in 3D is marked by a red dot at the matching pattern location, and vice versa. Click empty space to clear the dots. Adding to selection or box-selecting leaves them in place.
+
+Selection clicks alone do not enter Undo history. **Ctrl+Z** undoes the preceding move or placement instead.
+
+
+## Experimental: Band on Edge
+
+**Band on Edge** is experimental. It places a thin band along a partner's sewn edge, including its width. Target selection is the same as Part to Seam.
 
 ## If asked to resolve the saved shape {#saved-shape-warning}
 

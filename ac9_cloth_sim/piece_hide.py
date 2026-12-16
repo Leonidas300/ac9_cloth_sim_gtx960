@@ -150,7 +150,13 @@ class AC9_OT_HidePieces(bpy.types.Operator):
     def poll(cls, context):
         # no piece selected: Blender's own H (hide the selected objects) takes the key
         from . import selection as SEL
-        return _spec(context) is not None and bool(SEL.pieces(context))
+        if _spec(context) is None:
+            cls.poll_message_set(tx("No pattern yet: Import BOM, or draw a piece"))
+            return False
+        if not SEL.pieces(context):
+            cls.poll_message_set(tx("Select a piece first"))
+            return False
+        return True
 
     def execute(self, context):
         from . import selection as SEL

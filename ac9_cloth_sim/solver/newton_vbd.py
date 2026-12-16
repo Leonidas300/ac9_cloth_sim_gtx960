@@ -541,7 +541,7 @@ if cfg.get('weld'):
     for k_ in ('mirror_map', 'bind_verts', 'layer_order', 'stack_under', 'fold_from_drape', 'ease', 'shrink', 'elastic',
                'temp_stitches', 'anchor_ke', 'sym_color', 'strengthen_pieces', 'bend_scale_pieces', 'fold_free',
                'depenetrate', 'clear_rigid', 'static_pieces', 'carry_to_seam', 'ghost_pieces',
-               'attach', 'one_layer', 'layers'):
+               'attach', 'one_layer', 'layers', 'pins'):
         if cfg.get(k_):
             raise SystemExit(f'weld: not made to work with {k_}')
     _wmax = float(cfg['weld'].get('max_mm', 1.0)) if isinstance(cfg['weld'], dict) else 1.0
@@ -595,11 +595,6 @@ B, T = A['body_co'], A['body_tri']
 c = B[T].mean(1) * 1000.0
 z0, z1, xm = cfg.get('crop', [200.0, 950.0, 200.0])
 keep = (c[:, 2] > z0) & (c[:, 2] < z1) & (np.abs(c[:, 0]) < xm)
-if cfg.get('drop_arms'):
-    # stage 1 of a jacket: sew the torso with the arms left out (prep/arm_mask.py)
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    from arm_mask import arm_tris
-    keep &= ~arm_tris(c, cfg['drop_arms'])
 T = T[keep]
 used, inv = np.unique(T, return_inverse=True)
 Bv, Bt = B[used].astype(np.float32), inv.reshape(-1).astype(np.int32)
@@ -628,7 +623,7 @@ if cfg.get('depenetrate'):
     dp_ = cfg['depenetrate'] if isinstance(cfg['depenetrate'], dict) else {}
     gap_ = float(dp_.get('gap_mm', 3.0)) / 1000.0
     sig_ = float(dp_.get('sigma_mm', 30.0))
-    maxd_ = float(dp_.get('max_depth_mm', 25.0)) / 1000.0     # deeper = on the far side of a hole (arms out)
+    maxd_ = float(dp_.get('max_depth_mm', 25.0)) / 1000.0     # deeper = on the far side of a hole
     bm_ = wp.Mesh(points=wp.array(Bv, dtype=wp.vec3), indices=wp.array(Bt.astype(np.int32), dtype=wp.int32))
 
     @_kernel
@@ -994,6 +989,52 @@ if cfg.get('anchor_ke'):
     for v, p_ in enumerate(X0):
         a_ = builder.add_particle(wp.vec3(*p_), wp.vec3(0.0, 0.0, 0.0), 0.0, radius=0.0, flags=0)
         builder.add_spring(v, a_, float(cfg['anchor_ke']), float(cfg.get('anchor_kd', 0.0)), 0.0)
+# pins (a test feature): [{"verts": [full-garment vertex ids], "ke": N/m per vertex | null}].
+# ke null = a hard pin: the vertex gets no mass and stays where the stage starts it. A number = a soft pin: an energy
+# 0.5 ke |x - t|^2 on the vertex (t its start position or "points"), added in the solve by the patched solver
+# (ac9_accumulate_pin_force_and_hessian). Not a spring to a massless target particle (as anchor_ke): the self contact
+# picked that particle up and pushed the pinned vertex off by the contact thickness (REVIEW_fable_pin_side_effect).
+PIN_HARD = []
+PIN_SOFT = ([], [], [])   # vertex, target (m), N/m
+PIN_OF = []               # per soft-pin spring: its pin's place in PIN_IDS (moving a pin in Live moves its targets)
+PIN_IDS = []
+PIN_REST0 = set()          # pins handed in resting (Live: built, held at no stiffness until switched on)
+log_pins = []
+for _pn in cfg.get('pins') or []:
+    PIN_IDS.append(str(_pn.get('id', f'pin-{len(PIN_IDS) + 1}')))
+    if _pn.get('rest'):
+        PIN_REST0.add(PIN_IDS[-1])
+    _pv = np.asarray(_pn['verts'], np.int64)
+    # optional "points" [[x, y, z] m] per vertex: the soft pin's target (a skin point handed in), else its start
+    _pt = np.asarray(_pn['points'], float) if _pn.get('points') is not None else None
+    if SUBSET:
+        _ok = remap[_pv] >= 0
+        _pv = remap[_pv][_ok]
+        _pt = _pt[_ok] if _pt is not None else None
+    # optional "w" (0..1 per vertex) + "sink_mm": a painted pin. Its springs share the garment's weight by mass x w,
+    # all of it hung on the pin sinking sink_mm (core/pin_field.springs)
+    _ke = None
+    if _pn.get('sink_mm') is not None:
+        _w = np.asarray(_pn['w'], float)
+        if SUBSET:
+            _w = _w[_ok]
+        _mass = np.asarray(builder.particle_mass[:len(X0)], float)
+        _share = _mass[_pv] * _w
+        _K = float(_mass.sum()) * 9.81 / (float(_pn['sink_mm']) * 0.001)
+        _ke = np.minimum(_K * _share / max(float(_share.sum()), 1e-30), float(_pn.get('ke_max', 2000.0)))
+    if _pn.get('ke') is None and _ke is None:
+        PIN_HARD += [int(v_) for v_ in _pv]
+    else:
+        for j_, v_ in enumerate(_pv):
+            q_ = X0[v_] if _pt is None else _pt[j_]
+            k_ = float(_pn['ke']) if _ke is None else float(_ke[j_])
+            if k_ <= 0:
+                continue
+            PIN_SOFT[0].append(int(v_)); PIN_SOFT[1].append([float(c_) for c_ in q_]); PIN_SOFT[2].append(k_)
+            PIN_OF.append(len(PIN_IDS) - 1)
+    log_pins.append({'n': int(len(_pv)), 'ke': _pn.get('ke'), 'sink_mm': _pn.get('sink_mm'),
+                     **({'ke_sum': round(float(_ke.sum()), 3), 'ke_max': round(float(_ke.max()), 3)}
+                        if _ke is not None and len(_ke) else {})})
 # seam_paths (TEST, 2026-10-14): stitched pairs pulled together round a body part instead of straight through it.
 # The user's raglan sleeve: its underarm points, drawn straight to each other, went through the arm and stayed 36 mm
 # apart with 135 sleeve vertices inside it. {"file": npz (pairs (n,2) full-garment vertex indices, o (n,3) m, u (n,3)
@@ -1578,6 +1619,11 @@ if ONE_UNDER is not None and WELD is None:
         log.setdefault('one_layer_mass', {})[pat_names[_p]] = round(float(_add.sum()) / max(
             float(_pm[_loc[_kv]].sum() - _add.sum()), 1e-12), 3)
     model.particle_mass.assign(_pm); model.particle_inv_mass.assign(_pim)
+if PIN_HARD:                                   # before PM_FREE: a piece let go again keeps its hard pins
+    _pm_, _pim_ = model.particle_mass.numpy(), model.particle_inv_mass.numpy()
+    _pm_[PIN_HARD] = 0.0; _pim_[PIN_HARD] = 0.0
+    model.particle_mass.assign(_pm_); model.particle_inv_mass.assign(_pim_)
+log['pins'] = log_pins
 # the masses before any piece is held: what a piece frozen and let go again in a Live stage gets back (live_params)
 PM_FREE, PIM_FREE = model.particle_mass.numpy().copy(), model.particle_inv_mass.numpy().copy()
 if cfg.get('frozen_pieces') or GHOST_P:
@@ -2503,6 +2549,293 @@ solver.ac9_fric_anchor = wp.zeros(0, dtype=wp.vec3)
 solver.ac9_bend_fric = wp.zeros((0, 3), dtype=float)   # bend_fric2 solve 'inside' (below); zero rows = off
 solver.ac9_fric_n = wp.zeros(0, dtype=wp.vec3)
 solver.ac9_fric_hit = wp.zeros(0, dtype=int)
+if PIN_SOFT[0]:
+    solver.ac9_pin_index = wp.array(np.asarray(PIN_SOFT[0], np.int32), dtype=int)
+    solver.ac9_pin_target = wp.array(np.asarray(PIN_SOFT[1], np.float32), dtype=wp.vec3)
+    solver.ac9_pin_stiffness = wp.array(np.asarray(PIN_SOFT[2], np.float32), dtype=float)
+# Moving a pin in Live (design DESIGN_pin_live_move_2026-12-13, Fable REVIEW_fable_pin_live_move_design_2026-12-13).
+# A pin's move is {"pivot": [x, y, z] m, "quat": [w, x, y, z], "move": [x, y, z] m}, absolute from the targets the run
+# started with: target = R (start - pivot) + pivot + move. Read at the head of a frame from cfg 'pin_move_file' (the
+# screen writes {"seq": n, "moves": {pin id: move}}) or cfg 'pin_script' ([{"frame": f, "moves": {...}}], tests). The
+# frame's targets walk towards the asked move by at most PINMV['cap'] m at the pin point that moves most, and each
+# target stays on a leash from its point (PINMV['leash']: a pin dragged into the body or a snag: the body's 1000 N/m
+# per vertex does not outweigh a stiff pin's up to 2000 N/m, so the pin would press the cloth in). {"stop": [ids]}
+# keeps a pin where its walk has come to; cfg 'pin_state_file' gets the walk back for the screen.
+# Inside the frame the targets step evenly every substep (_pin_step in _substep_a: one frame is one replayed graph,
+# Python cannot run between its substeps); the head of the next frame puts them back on the exact values.
+PINMV = None
+if PIN_SOFT[0] and (cfg.get('live') or cfg.get('pin_script') or cfg.get('pin_move_file')):
+    _pof = np.asarray(PIN_OF, np.int64)
+    PINMV = {'of': _pof, 'base': np.asarray(PIN_SOFT[1], np.float64), 'n': len(PIN_IDS),
+             'idx': np.asarray(PIN_SOFT[0], np.int64),
+             'cur': [None] * len(PIN_IDS), 'goal': [None] * len(PIN_IDS),
+             'cap': float(cfg.get('pin_move_cap_mm', 3.8)) * 0.001,
+             'lag': float(cfg.get('pin_move_lag_mm', 10.0)) * 0.001,
+             'force': float(cfg.get('pin_move_force_n', 1.0)),
+             'step': wp.zeros(len(PIN_SOFT[0]), dtype=wp.vec3), 'mt': None, 'seq': None, 'rows': [],
+             'moved': False, 'leashed': [False] * len(PIN_IDS),
+             # frames since a drag was let go, per pin (None: not let go): settled where the cloth is when it has
+             # arrived and still pulls for cfg 'pin_release_settle_frames' (Fable 12/14 must 4)
+             'rel': [None] * len(PIN_IDS)}
+    # each target's leash (m): the distance line, shortened so that its spring pulls at most 'force' N (a point
+    # pressed into the body by its pin goes in about force / the body's 1000 N/m)
+    PINMV['leash'] = np.minimum(PINMV['lag'], PINMV['force'] / np.maximum(np.asarray(PIN_SOFT[2], np.float64), 1e-9))
+    PINMV['tgt'] = PINMV['base'].copy()      # the targets at the head of this frame (CPU, exact)
+    log['pin_move'] = {'ids': PIN_IDS, 'cap_mm': PINMV['cap'] * 1000, 'lag_mm': PINMV['lag'] * 1000,
+                       'force_n': PINMV['force'], 'rows': PINMV['rows']}
+    # resting pins (owner 12/15: switched off and on in Live): their springs at no stiffness, the rest as built
+    PINMV['k'] = np.asarray(PIN_SOFT[2], np.float32)
+    PINMV['rest'] = set()
+
+    @_kernel
+    def _pin_step(t: wp.array(dtype=wp.vec3), s: wp.array(dtype=wp.vec3)):
+        i = wp.tid()
+        t[i] = t[i] + s[i]
+
+
+def _pin_rest(ids, f_):
+    """The pins resting from now: their springs' stiffness 0 (the same buffer the solve reads, so a captured
+    graph sees it); a pin switched on again holds where its target is."""
+    P = PINMV
+    ids = set(ids) & set(PIN_IDS)
+    if ids == P['rest']:
+        return
+    k_ = P['k'].copy()
+    for i_ in ids:
+        k_[P['of'] == PIN_IDS.index(i_)] = 0.0
+    for i_ in P['rest'] - ids:
+        # switched on again: from where the cloth hangs now, walked back to its goal (its start when never moved)
+        # at the per-frame cap like any move, not pulled there at once (Fable 12/15: a pin never moved had no goal,
+        # and its targets stayed at the start while the cloth fell)
+        j_ = PIN_IDS.index(i_)
+        sel_ = P['of'] == j_
+        if not sel_.any():
+            continue
+        base_ = P['base'][sel_]
+        P['cur'][j_] = _pin_fit(base_, s0.particle_q.numpy().astype(np.float64)[P['idx'][sel_]])
+        if P['goal'][j_] is None:
+            P['goal'][j_] = (base_.mean(0), np.array([1.0, 0.0, 0.0, 0.0]), np.zeros(3))
+    solver.ac9_pin_stiffness.assign(k_)
+    P['rest'] = ids
+    log['pin_move'].setdefault('rest', []).append([f_, sorted(ids)])
+
+
+if PINMV is not None and PIN_REST0:
+    _pin_rest(PIN_REST0, 0)
+
+
+def _qmul(a, b):
+    return np.array([a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3],
+                     a[0] * b[1] + a[1] * b[0] + a[2] * b[3] - a[3] * b[2],
+                     a[0] * b[2] - a[1] * b[3] + a[2] * b[0] + a[3] * b[1],
+                     a[0] * b[3] + a[1] * b[2] - a[2] * b[1] + a[3] * b[0]])
+
+
+def _qmat(q):
+    w, x, y, z = q / max(np.linalg.norm(q), 1e-30)
+    return np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)],
+                     [2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)],
+                     [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)]])
+
+
+def _qslerp(a, b, t):
+    a = a / np.linalg.norm(a); b = b / np.linalg.norm(b)
+    d = float(np.dot(a, b))
+    if d < 0:
+        b, d = -b, -d
+    if d > 0.9995:
+        r = a + t * (b - a)
+        return r / np.linalg.norm(r)
+    th = np.arccos(min(d, 1.0))
+    return (np.sin((1 - t) * th) * a + np.sin(t * th) * b) / np.sin(th)
+
+
+def _pin_fit(a, b):
+    """The rigid move (pivot = a's mean, quat, move) that best maps the points a onto b (Kabsch)."""
+    ca, cb = a.mean(0), b.mean(0)
+    U, _, Vt = np.linalg.svd((a - ca).T @ (b - cb))
+    D = np.diag([1.0, 1.0, np.sign(np.linalg.det(Vt.T @ U.T))])
+    R = Vt.T @ D @ U.T
+    w = np.sqrt(max(1e-12, 1.0 + R[0, 0] + R[1, 1] + R[2, 2])) / 2.0
+    q = np.array([w, (R[2, 1] - R[1, 2]) / (4 * w), (R[0, 2] - R[2, 0]) / (4 * w), (R[1, 0] - R[0, 1]) / (4 * w)])
+    if 1.0 + R[0, 0] + R[1, 1] + R[2, 2] < 1e-6:    # a half turn: take the axis from R + I
+        ax = np.linalg.eigh(R + np.eye(3))[1][:, -1]
+        q = np.array([0.0, ax[0], ax[1], ax[2]])
+    return (ca, q / np.linalg.norm(q), cb - ca)
+
+
+def _pin_mv(m):
+    """A move from JSON as (pivot, quat, move), numpy."""
+    return (np.asarray(m.get('pivot', (0, 0, 0)), float), np.asarray(m.get('quat', (1, 0, 0, 0)), float),
+            np.asarray(m.get('move', (0, 0, 0)), float))
+
+
+def _pin_apply(mv, p):
+    c, q, t = mv
+    return (p - c) @ _qmat(q).T + c + t
+
+
+def _pin_repivot(mv, c2):
+    """The same move written about another pivot (so a goal and the current move interpolate about one center)."""
+    c, q, t = mv
+    return (c2, q, t + (c - c2) - _qmat(q) @ (c - c2))
+
+
+def _pin_move_frame(f_):
+    """Set this frame's pin targets and per-substep steps (the head of frame f_)."""
+    P = PINMV
+    asked = None
+    sc = cfg.get('pin_script')
+    if sc:
+        for r_ in sc:
+            if int(r_['frame']) == f_:
+                asked = r_
+    path_ = cfg.get('pin_move_file')
+    if path_:
+        try:
+            mt_ = os.path.getmtime(path_)
+        except OSError:
+            mt_ = None
+        if mt_ is not None and mt_ != P['mt']:
+            try:
+                A_ = json.load(open(path_, encoding='utf-8')); P['mt'] = mt_
+                if A_.get('seq') is None or A_.get('seq') != P['seq']:
+                    asked = A_
+            except (OSError, ValueError):
+                pass                              # half written: next frame
+    if asked is not None:
+        if asked.get('rest') is not None:
+            _pin_rest(asked['rest'], f_)
+        for k_, m_ in (asked.get('moves') or {}).items():
+            if k_ not in PIN_IDS:
+                continue
+            mv_ = _pin_mv(m_)
+            if not (all(np.isfinite(x_).all() for x_ in mv_) and np.linalg.norm(mv_[1]) > 1e-6):
+                log['pin_move'].setdefault('refused', []).append([f_, k_])
+                continue
+            P['goal'][PIN_IDS.index(k_)] = mv_
+        for k_ in asked.get('stop') or []:
+            # stop where the cloth is now: the rigid move that best puts the pin's start targets on its points
+            # (Kabsch); the walk is dropped. Astra 12/14: stopping where the walk had come to could leave it pulling
+            if k_ in PIN_IDS and (P['of'] == PIN_IDS.index(k_)).any():
+                j_ = PIN_IDS.index(k_)
+                sel_ = P['of'] == j_
+                q_ = s0.particle_q.numpy().astype(np.float64)[P['idx'][sel_]]
+                P['goal'][j_] = P['cur'][j_] = _pin_fit(P['base'][sel_], q_)
+                P['rel'][j_] = None
+        for k_ in asked.get('release') or []:
+            # a drag let go: from where the cloth is now (not where the walk has come to: a fast drag's walk arrives
+            # while the cloth lags), follow on at most cfg 'pin_release_follow_mm' further, the rest dropped. Shorter
+            # than the leash (the same length left the farthest point on the leash for good, Fable 12/14). A pin
+            # that has arrived and does not pull is left as it is (no turn mixed in by the fit)
+            if (k_ in PIN_IDS and P['goal'][PIN_IDS.index(k_)] is not None
+                    and (P['of'] == PIN_IDS.index(k_)).any()):
+                j_ = PIN_IDS.index(k_)
+                P['rel'][j_] = 0
+                if P['cur'][j_] is not None and not P['leashed'][j_] and P.get('arrived', {}).get(j_):
+                    continue
+                sel_ = P['of'] == j_
+                g_ = P['goal'][j_]
+                q_ = s0.particle_q.numpy().astype(np.float64)[P['idx'][sel_]]
+                P['cur'][j_] = _pin_fit(P['base'][sel_], q_)
+                c_ = _pin_repivot(P['cur'][j_], g_[0])
+                far_ = float(np.linalg.norm(_pin_apply(g_, P['base'][sel_]) - _pin_apply(c_, P['base'][sel_]),
+                                            axis=1).max()) if sel_.any() else 0.0
+                a_ = 1.0 if far_ < 1e-9 else min(1.0, float(cfg.get('pin_release_follow_mm', 5.0)) * 0.001 / far_)
+                P['goal'][j_] = (g_[0], _qslerp(c_[1], g_[1], a_), c_[2] + a_ * (g_[2] - c_[2]))
+        P['seq'] = asked.get('seq', asked.get('frame'))
+    t0_ = P['tgt']
+    t1_ = t0_.copy()
+    nsub_ = SUB_LIVE if (PRESEWN and not PRESEWN_STATE['fast']) else sub
+    row_ = [f_]
+    q_now = None
+    state_ = {}
+    for j_ in range(P['n']):
+        g_ = P['goal'][j_]
+        if g_ is None:
+            continue
+        sel_ = P['of'] == j_
+        base_ = P['base'][sel_]
+        cur_ = P['cur'][j_] or (g_[0], np.array([1.0, 0, 0, 0]), np.zeros(3))
+        cur_ = _pin_repivot(cur_, g_[0])
+        far_ = (float(np.linalg.norm(_pin_apply(g_, base_) - _pin_apply(cur_, base_), axis=1).max())
+                if len(base_) else 0.0)
+        a_ = 1.0 if far_ < 1e-7 else min(1.0, P['cap'] / far_)
+        nxt_ = (g_[0], _qslerp(cur_[1], g_[1], a_), cur_[2] + a_ * (g_[2] - cur_[2]))
+        P['cur'][j_] = nxt_
+        t_ = _pin_apply(nxt_, base_)
+        n_leash_ = 0
+        lag_max_ = 0.0
+        if far_ >= 1e-7 or P['leashed'][j_]:
+            # the leash: no target further from its point than min(lag, force / its stiffness). A pin that cannot be
+            # reached (into the body, a snag, cloth held elsewhere) presses with at most that force, and still moves
+            # sideways and back (holding the whole walk instead locked a pin pressed on the body, Fable 12/13)
+            if q_now is None:
+                q_now = s0.particle_q.numpy().astype(np.float64)
+            qp_ = q_now[P['idx'][sel_]]
+            d_ = t_ - qp_
+            n_ = np.linalg.norm(d_, axis=1)
+            over_ = n_ > P['leash'][sel_]
+            if over_.any():
+                t_[over_] = qp_[over_] + d_[over_] * (P['leash'][sel_][over_] / n_[over_])[:, None]
+            n_leash_ = int(over_.sum())
+            lag_max_ = float(n_.max()) if len(n_) else 0.0
+        P['leashed'][j_] = n_leash_ > 0
+        P.setdefault('arrived', {})[j_] = far_ < 1e-7
+        if P['rel'][j_] is not None:
+            P['rel'][j_] += 1
+            if far_ < 1e-7 and not n_leash_:
+                P['rel'][j_] = None                   # let go and settled by itself
+            elif far_ < 1e-7 and P['rel'][j_] >= int(cfg.get('pin_release_settle_frames', 10)):
+                # let go, arrived and still pulling: put it where the cloth is (as stop), the pull and the dashed
+                # outline go together. The next frame's step starts from there
+                if q_now is None:
+                    q_now = s0.particle_q.numpy().astype(np.float64)
+                P['goal'][j_] = P['cur'][j_] = nxt_ = _pin_fit(base_, q_now[P['idx'][sel_]])
+                t_ = _pin_apply(nxt_, base_)
+                n_leash_, P['leashed'][j_], P['rel'][j_] = 0, False, None
+                lag_max_ = float(np.linalg.norm(t_ - q_now[P['idx'][sel_]], axis=1).max())   # what the fit leaves
+                log['pin_move'].setdefault('settled', []).append([f_, PIN_IDS[j_]])
+        t1_[sel_] = t_
+        state_[PIN_IDS[j_]] = {'pivot': nxt_[0].tolist(), 'quat': nxt_[1].tolist(), 'move': nxt_[2].tolist(),
+                               'arrived': far_ < 1e-7, 'leashed': n_leash_,
+                               'leashed_share': round(n_leash_ / max(1, len(base_)), 4),
+                               'lag_mm': round(lag_max_ * 1000, 2),
+                               # where it walks to: the screen starts the next ask from here (not from the walk's
+                               # now, which would drop what is left of the last ask; Fable 12/14 stage 3)
+                               'goal': {'pivot': P['goal'][j_][0].tolist(), 'quat': P['goal'][j_][1].tolist(),
+                                        'move': P['goal'][j_][2].tolist()}}
+        # id, the walk this frame (1 = arrived), points on the leash, the farthest point from its target mm, the way
+        # left mm, the targets' mean mm
+        row_ += [PIN_IDS[j_], round(a_, 3), n_leash_, round(lag_max_ * 1000, 2), round(far_ * 1000, 2),
+                 [round(float(c_) * 1000, 2) for c_ in t1_[sel_].mean(0)]]
+    if len(row_) > 1 and (P['moved'] or any(P['leashed']) or asked is not None):
+        P['rows'].append(row_)
+    if P['moved'] and 'step_check_mm' not in log['pin_move']:
+        # the substeps' steps must have landed on this frame's head (else the substep count read here is wrong)
+        log['pin_move']['step_check_mm'] = round(float(np.abs(solver.ac9_pin_target.numpy() - t0_).max()) * 1000, 4)
+    moved_ = bool(np.any(t1_ != t0_))
+    if moved_ or P['moved']:
+        solver.ac9_pin_target.assign(t0_.astype(np.float32))
+        P['step'].assign(((t1_ - t0_) / nsub_).astype(np.float32))
+    P['moved'] = moved_
+    P['tgt'] = t1_
+    sp_ = cfg.get('pin_state_file')
+    # written whenever what the screen shows changes, the frame a pin arrives included (Astra 12/14: written only
+    # while moving, the last word was 'not arrived' and the target's outline stayed)
+    key_ = {k_: (v_['arrived'], v_['leashed'] > 0, round(v_['leashed_share'], 2)) for k_, v_ in state_.items()}
+    if sp_ and state_ and (moved_ or asked is not None or key_ != P.get('shown') or P.get('state_due')):
+        # back to the screen: where each pin's move has come to, and whether it is held on the leash. What was
+        # written is kept only once it is written (the screen reading it can make the replace fail: then again)
+        try:
+            with open(sp_ + '.tmp', 'w', encoding='utf-8') as fo_:
+                json.dump({'frame': f_, 'seq': P['seq'], 'pins': state_}, fo_)
+            os.replace(sp_ + '.tmp', sp_)
+            P['shown'], P['state_due'] = key_, False
+        except OSError:
+            P['state_due'] = True
+
+
 FANCH = None
 if cfg.get('fric_anchor') and MEMBRANE_BW:
     solver.ac9_fric_anchor = wp.zeros(model.particle_count, dtype=wp.vec3)
@@ -3630,15 +3963,25 @@ if SEWF is not None:
     from sew_first import PieceSewing as _PieceSewing, GarmentHold as _GarmentHold
     _vp_g = np.asarray(v_piece[sel][:N_G], np.int64)
     _vp_all = np.full(model.particle_count, -1, np.int64); _vp_all[:N_G] = _vp_g
+    # the pieces that may be held (core/hold_eligible.py, dress._prepare): only those that come untouched from the
+    # result the run goes on from. Not given (an older job, a run started outside the add-on): every piece, as before
+    _el_names = SEWF.get('eligible')
+    _el = None if _el_names is None else np.isin(np.asarray(pat_names, object), list(_el_names))
     PG = {'ps': _PieceSewing(E, _vp_g, len(pat_names), gap_mm=float(SEWF.get('gap_max_mm', 3.0)),
-                             max_frames=int(SEWF.get('max_frames', 600))),
+                             max_frames=int(SEWF.get('max_frames', 600)), eligible=_el),
           'np': len(pat_names), 'vp': _vp_all, 'vp_g': _vp_g, 'grav': {}, 'at_start': {}, 'quiet': {},
           'ag': wp.array(np.zeros(model.particle_count, np.float32), dtype=float),
           'last_float': np.ones(len(pat_names), bool), 'ready': np.zeros(len(pat_names), bool),
           'last_ready': np.zeros(len(pat_names), bool)}
     # sew_first 'hold' (sew_first.GarmentHold): the sewn pieces held still while a re-placed piece is sewn on
-    PG['hold'] = (_GarmentHold(model.particle_count, int(SEWF.get('hold_stall', 0)), PG['ps'].stall_mm)
+    PG['hold'] = (_GarmentHold(model.particle_count, int(SEWF.get('hold_stall', 0)), PG['ps'].stall_mm,
+                               eligible=_el, replaced_pairs=PG['ps'].replaced_pairs)
                   if SEWF.get('hold') else None)
+    log.setdefault('sew_first', {'pieces': {}})['eligible'] = (
+        None if _el is None else [str(pat_names[i_]) for i_ in np.nonzero(_el)[0]])
+    if PG['ps'].replaced_pairs and (_el is None or _el.any()):   # none eligible: sewn together, nothing to hold
+        log['sew_first']['hold_skipped'] = [[str(pat_names[a_]), str(pat_names[b_])]
+                                            for a_, b_ in PG['ps'].replaced_pairs]
     if BF2 is not None:
         PG['thy_full'] = BF2['thy'].numpy().copy()
         PG['row_piece'] = v_piece[sel][model.edge_indices.numpy()[BF2['r_np'], 2]]
@@ -3647,6 +3990,8 @@ if SEWF is not None:
 
 def _substep_a(fast=None, d=None):
     global s0, s1
+    if PINMV is not None:                           # every substep, zero steps while no pin moves (the graph keeps it)
+        wp.launch(_pin_step, dim=len(PINMV['idx']), inputs=[solver.ac9_pin_target, PINMV['step']])
     if GRB is not None and GRAB_MODE == 'rigid':    # a no-op while nothing is held (so the GPU graph keeps it)
         wp.launch(_grab_sub, dim=model.particle_count,
                   inputs=[s0.particle_q, s0.particle_qd, GRB['mask'], GRB['step']])
@@ -3969,6 +4314,9 @@ if cfg.get('live'):
     LIVEP['pg_sewn'] = np.full(len(pat_names), -1, np.int64)
     LIVEP['pg_first'] = 0
     LIVEP['pg_start_float'] = False
+    # the pieces that may be held, decided once from the start this Live took: a resume keeps them (it goes on from
+    # the checkpoint, whose pieces would all read as carried from a result)
+    LIVEP['pg_eligible'] = (None if PG is None or PG['ps'].el is None else PG['ps'].el.copy())
     if BF2 is not None:
         LIVEP['bf2_row'] = -np.ones(model.edge_count, np.int64)
         LIVEP['bf2_row'][BF2['r_np']] = np.arange(BF2['n'])
@@ -4353,7 +4701,7 @@ if GUARD:
 # into clusters: 'end' = flagged in at least half of the last `tail` frames (still jittering when the stage ended),
 # 'stage' = in at least half of the judged frames. Measured (experiments/jitter_detector_2026-10-15): about 0.9 ms a
 # frame (the solve ~78 ms); on the raglan with the 0.1x collar the collar-end cluster came first in stages 2, 4, 5
-# and 6. In the stages that move a lot with no gravity (arms out, sleeves) many vertices are flagged: they move.
+# and 6. In the stages that move a lot with no gravity (the first, sleeves) many vertices are flagged: they move.
 # How to read it: docs/reference/GUIDE_detectors_for_ai.md (2609_Apparel_CAD)
 _trace('guard_prepare_end')
 _trace('jitter_prepare_begin')
@@ -4811,7 +5159,7 @@ if cfg.get('checkpoint_in'):
         model.set_gravity((0.0, 0.0, -9.81 if LIVEP['gravity'] else 0.0))
         SEWS['sewn_at_start'] = True
         PG['ag'].zero_(); PG['last_float'][:] = False; PG['ready'][:] = True; PG['last_ready'][:] = True
-        log['sew_first'] = {'resumed_after_sewing': True, 'gravity': LIVEP['gravity']}
+        log.setdefault('sew_first', {'pieces': {}}).update(resumed_after_sewing=True, gravity=LIVEP['gravity'])
     # a checkpoint taken while a piece still floated saved the held pieces' mass 0: back to their own mass here
     # (the sewing restarts from the restored shape and holds them again if a piece still floats); the pieces the
     # user froze are set again from the Live controls
@@ -4824,6 +5172,11 @@ if cfg.get('checkpoint_in'):
         LIVEP['hold_mask'] = np.zeros(model.particle_count, bool)
         if PG is not None and PG.get('hold') is not None:
             PG['hold'].mask[:] = False; PG['hold'].last = None
+    if PG is not None and LIVEP is not None and LIVEP.get('pg_eligible') is not None \
+            and len(LIVEP['pg_eligible']) == PG['np']:
+        PG['ps'].set_eligible(LIVEP['pg_eligible'])
+        if PG.get('hold') is not None:
+            PG['hold'].set_eligible(LIVEP['pg_eligible'], PG['ps'].replaced_pairs)
     if PG is not None and PG.get('hold') is not None and LIVEP is not None and LIVEP.get('hold_off'):
         PG['hold'].off = True                    # let go at a stall before the stop: not held again for 60 frames
     if PG is not None and LIVEP.get('sewing') and LIVEP.get('pg_mode'):
@@ -4849,7 +5202,7 @@ if cfg.get('start_check', True):
     import start_check as _SC
     _scm = wp.Mesh(points=wp.array(Bv, dtype=wp.vec3), indices=wp.array(Bt.astype(np.int32), dtype=wp.int32))
 
-    # faces on the body's open edges (the crop, the arms left out in a jacket's stage 1) are not judged: next to a
+    # faces on the body's open edges (the crop) are not judged: next to a
     # hole the nearest face's normal says inside for cloth that is outside (110 false on a jacket, 2026-10-19)
     # The edges by place, not by vertex number: a body split along its UV seams has every seam as an open edge
     # by number, and the faces beside the seams were left out (a split copy of the standard test body counted 15 of
@@ -5259,6 +5612,8 @@ for f in range(_RESUME_FRAME + 1, frames + 1):
             _through = None
     if KIN_ON:
         _place_flap(s0)
+    if PINMV is not None:
+        _pin_move_frame(f)
     if LAYER_K:
         _q = s0.particle_q.numpy().astype(np.float64); _qd = s0.particle_qd.numpy().astype(np.float64)
         _r = model.particle_radius.numpy()
@@ -5484,8 +5839,9 @@ for f in range(_RESUME_FRAME + 1, frames + 1):
         if _rx is None and (_sgm < _lim or _stall or f >= int(SEWF.get('max_frames', 600))):
             _rx = SEWS['relax_from'] = f
             SEWS['sewn_at_start'] = f <= _RESUME_FRAME + 1
-            log['sew_first'] = {'mode': 'together', 'closed_frame': f, 'gap_mm': round(_sgm, 2), 'closed': _sgm < _lim,
-                                'stalled': bool(_stall), 'sewn_at_start': SEWS['sewn_at_start']}
+            log.setdefault('sew_first', {'pieces': {}}).update(
+                mode='together', closed_frame=f, gap_mm=round(_sgm, 2), closed=_sgm < _lim, stalled=bool(_stall),
+                sewn_at_start=SEWS['sewn_at_start'])
         if _rx is not None:
             _relax = 0 if SEWS['sewn_at_start'] else int(SEWF.get('relax_frames', 0))
             if SEWF.get('zero_v') and not SEWS['sewn_at_start'] and f < _rx + max(_relax, 1):

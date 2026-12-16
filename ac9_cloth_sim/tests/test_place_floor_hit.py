@@ -144,6 +144,14 @@ class FloorHit(unittest.TestCase):
         self.quad('placed',-.3,-.3,.3,.3,z=.5,placed=True)
         self.floor()
 
+    def test_drag_begun_on_a_guide_face_never_reaches_the_floor(self):
+        # user 2026-12-11: a flat drag begun on a guide's face stays on that guide, off it the floor does not take it
+        self.assertTrue(PL.ground_allowed(bpy.context))
+        o=Vector((0,0,2));d=Vector((0,0,-1))
+        with patch.object(PL,'region_2d_to_origin_3d',return_value=o),patch.object(PL,'region_2d_to_vector_3d',return_value=d):
+            self.assertEqual(PL.flat_hit(bpy.context,0,0)[2],PL.GROUND)
+            self.assertIsNone(PL.flat_hit(bpy.context,0,0,only_guide='Box'))
+
     def test_no_floor_while_the_avatar_guides_are_shown(self):
         # user 2026-11-30: with an avatar shown, a drag begun on the floor stuck the pieces to it; the floor takes
         # pieces again once the body is hidden or removed, and pieces already laid flat keep it

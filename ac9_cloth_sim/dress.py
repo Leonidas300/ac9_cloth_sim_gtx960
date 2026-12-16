@@ -45,6 +45,7 @@ from . import live_key as _LK
 from . import undo_guard as UG
 from .core import attach as AT
 from .core import body_axes as BA
+from .core import guide_kind as GK
 from .core import buttons as BT
 from .core import zippers as ZP
 from .core import elastic as EL
@@ -59,7 +60,6 @@ from .core import roles
 from .core import seam_path as SPATH
 from .core import simlog
 from .core import spec as S
-from .solver import arm_mask
 from .solver.lifecycle_trace import mark as _trace, directory as _trace_dir
 from .solver import preload_status as _preload_status
 from .solver import preload_config as _preload_config
@@ -541,7 +541,6 @@ def _obstacle_arrays(ob, names, off, positions=None):
 MARGIN = 8.0          # mm: every vertex starts at least this far outside the body
 RING_FRACTION = 0.9   # a piece that goes this far round its guide is a closed band
 RING_GAP = 6.0        # mm left open where a band's ends meet (the seam closes it)
-SIDE_GAP = 3.0        # mm: a piece on a leg guide stays on its own side of x = 0
 SOLVER = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'solver', 'newton_vbd.py')
 RUN_STAGES = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'solver', 'run_stages.py')
 
@@ -840,30 +839,11 @@ def _ring_wrap(g, P, anchor, theta, h, width, tilt=0.0, radius=None):
     return _lay_round(g, P, anchor, theta, h, r if radius is None else radius, r, tilt), r
 
 
-def _own_side(X, guide_name, cx=0.0):
-    """A piece on a leg guide stays on its leg's side of the center plane. The two leg cylinders overlap at the
-    hips (centers +-66 mm, radius ~115 mm once clear of the body), so the front panels crossed at the center
-    front and were pulled into the body (784 vertices inside, pants, 2026-09-28); the earlier experiment kept
-    leg pieces to their side for the same reason."""
-    if not guide_name.startswith('leg'):
-        return X
-    sgn = 1.0 if guide_name.endswith('L') else -1.0
-    X = X.copy()
-    X[:, 0] = cx + sgn * np.maximum(sgn * (X[:, 0] - cx), SIDE_GAP)
-    return X
-
-
-def arm_skip(pl, arm_faces):
-    """The body faces a placed piece does not keep clear of: the arms' (arm_faces), for every piece not on an arm
-    guide; none for a piece round an arm. One rule for the start shapes, the hand-placed check and the start check.
-    The solver leaves the arms out while the body and collar are sewn (core/recipe: the whole run without sleeves,
-    the first stages with them), so the placement keeps clear of the body it meets there. It used to keep clear of
-    the arms when no piece was round an arm -- the case the solver drops them -- and a coat's back side panel placed
-    between the torso and the hanging arm was pushed out past the forearm, r 193.5 -> 418.8 mm (247.6 with the arms
-    left out); placing a sleeve later moved it back unasked."""
-    if arm_faces is None or str((pl or {}).get('guide', '')).startswith('arm'):
-        return None
-    return arm_faces
+def _on_body_guide(spec, p):
+    """True when placement p is round a guide of the body's (core/guide_kind.attached), or round no guide there is."""
+    g = (p or {}).get('guide')
+    gs = spec.get('guides') or {}
+    return g not in gs or GK.attached(g, gs[g])
 
 
 def _clearance(bvh, X_mm, skip=None):
@@ -929,7 +909,7 @@ def radius_profile(body, guide_name, g, step=10.0, z_armpit=None):
     arm_x = 0.12 * (body.z1 - body.z0)
     zs = np.arange(o[2] + g['h0'] - 40.0, o[2] + g['h1'] + 40.0, step)
     rs = np.zeros(len(zs))
-    sgn = 1 if guide_name.endswith('L') else -1
+    sgn = 1 if GK.side(guide_name) == 'L' else -1
     for k, z in enumerate(zs):
         if z <= body.z0 or z >= body.z1:
             continue
@@ -937,7 +917,7 @@ def radius_profile(body, guide_name, g, step=10.0, z_armpit=None):
         if not L:
             continue
         P = np.vstack(L)
-        if guide_name.startswith('leg'):
+        if GK.kind(guide_name) == 'leg':
             P = P[sgn * P[:, 0] > 0]
             if not len(P):
                 continue
@@ -1019,6 +999,16 @@ ENDS_LAST = {}                  # piece -> its Ends as laid ('open' | 'closed' |
                                 # as it was laid then): AC9 Piece's Ends shows it when none is set (the last shapes made)
 LAP_LAST = {}                   # lapped piece -> its ends' overlap as laid (mm): AC9 Piece's Overlap shows it on Auto
 IN_BODY_LAST = {}               # band -> its vertices in the body at a Ring Size set by hand (the last shapes made)
+SPLIT_LAST = {}                 # piece -> its vertices put back to its side of the center plane (_own_side, last shapes)
+OVER_CENTER_LAST = {}           # piece -> its vertices across the center plane on a left / right pair not split (last shapes)
+
+
+def _own_side(X, plane):
+    """A piece round one of a left / right pair of guides that overlap kept to its side of the center plane (user
+    2026-12-16, DECISIONS cloth-sim-mirror-guide-split-2026-12-16): core/guide_kind.own_side. Without it the pants'
+    leg fronts crossed the plane by up to 11.7 mm (826 vertices on 12 pieces) and their left / right crossings at
+    the end went 21-34 -> 222-326 (Phase Sim, 2026-12-15). Returns (X, moved)."""
+    return GK.own_side(X, plane)
 
 
 def _posed(X, pose):
@@ -1117,7 +1107,7 @@ def _auto_ring(names, pl, pat, body, guide='torso', closures=()):
     return [], 0.0, 0.0
 
 
-def initial_shape(spec, pat, body_bvh, body, arm_faces=None, cs=None):
+def initial_shape(spec, pat, body_bvh, body, cs=None, in_body=True):
     """Per piece (mm, world): wrapped round its guide at its placement, pushed out until MARGIN clear.
 
     Measured on the pants (2026-09-28, against the experiment that dressed them cleanly): laying every piece at
@@ -1129,7 +1119,9 @@ def initial_shape(spec, pat, body_bvh, body, arm_faces=None, cs=None):
         starts LAYER mm outside it
     Since 2026-10-25 (DECISIONS cloth-sim-no-auto-placement-2026-10-25) none of the guesses below moves a piece from
     where it was placed: no stacking LAYER mm outside (an overlap is said, red), no lifting a band, no ring found by
-    itself (only rings named). What stays: out of the body as a whole, a band as a ring, the leg's side, the twins.
+    itself (only rings named). What stays: out of the body as a whole, a band as a ring, the twins. A piece round one
+    of a left / right pair of guides that overlap keeps to its side of the center plane (_own_side, user 2026-12-16;
+    from 2026-09-28 to 12-15 every leg piece did, whatever the guides).
     The shirt's neck (2026-09-29, Fable review; the experiment's placement dressed it cleanly) added three:
       - only a piece that is sewn round is a band -- shut by its own seam, or sewn along most of its length to
         other pieces (a collar stand on the neckline, a collar on the stand): the tie's neck loop (286 mm, sewn
@@ -1145,9 +1137,9 @@ def initial_shape(spec, pat, body_bvh, body, arm_faces=None, cs=None):
         (p50). A clearance of 3 mm instead of 8 without lifting did not help (90 inside).
     A jacket (2026-09-29): its fronts and side panels reach round under the armpit, between the chest and the
     A-pose upper arm (the reference drapes them there); wrapped round the torso they meet the arm and were pushed out as a
-    whole to 284 mm on a 143 mm guide. The solver sews the body and collar with the arms out (all of a run without
-    sleeves), so for every piece not round an arm the arms do not count (arm_skip: a nearest face on an arm is clear). Taking the arm faces out of the
-    body instead read the open shoulder tops from below as inside (side panels stuck at -133 mm).
+    whole to 284 mm on a 143 mm guide. Until 2026-12-15 the arms did not count for a piece not round an arm (the
+    solver left them out while the body was sewn); since, the arms are in the body for the placement and the solver
+    alike (user 2026-12-15).
     Swapping one group at a time for the experiment's start: the neck alone took 105 inside -> 12, the body
     (fronts, backs, trims) -> 45, the sleeves -> 116 (no change).
     With the experiment's start the add-on's own stages and solver dressed the shirt with 0 vertices inside the
@@ -1165,8 +1157,11 @@ def initial_shape(spec, pat, body_bvh, body, arm_faces=None, cs=None):
     CLOSURE_LAST.clear()
     ENDS_LAST.clear()
     LAP_LAST.clear()
+    SPLIT_LAST.clear()
+    OVER_CENTER_LAST.clear()
     from . import closure as CL
-    cx_ = PLV.center_x(spec)                      # the body's center plane (the leg pieces keep to their side of it)
+    cx_ = PLV.center_x(spec)                      # the body's center plane (which end of a closed band is on top)
+    placed_on = {str(q.get('guide')) for q in pl.values() if isinstance(q, dict)}   # guides with pieces on them
 
     def area(i):
         V = pat[f"V{i}"][:int(pat['nb'][i])]
@@ -1247,7 +1242,7 @@ def initial_shape(spec, pat, body_bvh, body, arm_faces=None, cs=None):
         V = laid(i)
         Vb = V[:int(pat['nb'][i])]
         width = float(np.ptp(Vb[:, 0]))
-        skip = arm_skip(p, arm_faces)
+        skip = None
         z_world = float(np.asarray(g['o'], float)[2] + p['h'])
         girth = _girth(body, p['guide'], z_world)
         tl = float(p.get('tilt', 0.0))
@@ -1286,6 +1281,8 @@ def initial_shape(spec, pat, body_bvh, body, arm_faces=None, cs=None):
         else:
             ENDS_LAST[name] = 'left' if CLOSURE_LAST[name][0] == min('ab', key=lambda k: cpl['x'][k]) else 'right'
         r = (width + RING_GAP) / (2 * np.pi) if band else max(g['r'], wr.get(name, g['r']))
+        if not band and S.inside(p):
+            r = max(g['r'] - S.INSIDE_GAP, 1.0)      # a lining: inside the guide's wall, its face in (core/spec.spun)
         # Wrap / Wrap, Bottom (user 2026-11-30): an open piece bent less than round its guide's cylinder, the
         # bottom maybe less than the top (a cone). None: as before
         wrp = None if band or BA.is_wrapped_plain(p) else BA.wrap_of(p)
@@ -1332,7 +1329,10 @@ def initial_shape(spec, pat, body_bvh, body, arm_faces=None, cs=None):
         # it, so the sleeve was made thicker (r 90.8 on a 58.3 mm guide) and its under-arm panel's inner side went
         # into the bodice (171 crossing pairs at the start, Fable r2 2026-10-09). Still one cylinder each
         gw, th_w, h_w = g, p['theta'], p['h']
-        if p['guide'].startswith('arm') and g.get('full'):
+        # one of a left / right pair of guides near vertical and mirrored: the piece keeps to its side (_own_side)
+        split = None if band else GK.split_plane(guides, p['guide'], cx_)
+        split_n = [0]
+        if GK.kind(p['guide']) == 'arm' and g.get('full'):
             gf = dict(g, o=g['full']['o'], R=g['full']['R'])
             Rg, Rf = np.asarray(g['R'], float), np.asarray(gf['R'], float)
             Pw = (np.asarray(g['o'], float) + g['r'] * (np.cos(np.radians(p['theta'])) * Rg[0]
@@ -1344,7 +1344,7 @@ def initial_shape(spec, pat, body_bvh, body, arm_faces=None, cs=None):
                 for gx, thx, hx in ((g, p['theta'], p['h']), (gf, th_f, h_f)):
                     rx = r
                     for _ in range(60):
-                        Xs = _own_side(_wrap(gx, V, p['anchor'], thx, hx, rx, tl, wrp, rows), p['guide'], cx_)
+                        Xs = _own_side(_wrap(gx, V, p['anchor'], thx, hx, rx, tl, wrp, rows), split)[0]
                         cx = _clearance(body_bvh, Xs, skip).min()
                         if cx >= MARGIN:
                             break
@@ -1389,16 +1389,38 @@ def initial_shape(spec, pat, body_bvh, body, arm_faces=None, cs=None):
             elif band:
                 Xs = _band_at(r_, V)
             else:
-                Xs = _own_side(_wrap(gw, V, p['anchor'], th_w, h_w, r_, tl, wrp, rows), p['guide'], cx_)
+                Xs, k_ = _own_side(_wrap(gw, V, p['anchor'], th_w, h_w, r_, tl, wrp, rows), split)
+                split_n[0] = k_
             return Xs
         # laid where it was placed, never pushed out (user 2026-11-22). Before, a piece that met the body went out as
         # a whole to the smallest radius 8 mm clear of it (the shirt of 2026-09-29 dressed better so); one spot in
         # the body (a coat's back side panel under the armpit, 32 mm deep) took the whole piece 54 mm off its guide
-        Xi, cl = at(r)
+        # in_body False (the hover's outline): what starts in the body is not asked -- it never moves a piece, and
+        # the search was 29 of a warm hover build's 37 ms (the drag's own build still asks it, for the red)
+        if in_body:
+            Xi, cl = at(r)
+        else:
+            Xi = _at(r)
+            cl = np.full(len(Xi), np.inf)  # not asked: clear (the report's line reads it)
         if cl.min() < 0:
             # said, and red on its placed object (placement.show_start)
             short_in[name] = np.nonzero(cl < 0)[0].tolist()
             rep.append(f"{IN_BODY}{name}: {len(short_in[name])} vertices start in the body")
+        if split_n[0]:
+            SPLIT_LAST[name] = split_n[0]
+            rep.append(f"  {name}: {split_n[0]} vertices kept to the {p['guide']} side of the center plane")
+        elif (split is None and not band and pose is None and len(Xi)
+              and GK.partner(guides, p['guide']) in placed_on):
+            # said only where it can be true (Fable 2026-12-16): pieces on the partner guide too, the piece not moved
+            # by hand (its pose is not what is counted here), and lying mostly on its own side (a gusset spanning the
+            # center is meant to)
+            side_ = float(np.sign(float(np.asarray(g['o'], float)[0]) - cx_))
+            k_over = (int((side_ * (Xi[:, 0] - cx_) < 0).sum())
+                      if side_ and GK.mostly_on_side(Xi, (cx_, side_)) else 0)
+            if k_over:
+                OVER_CENTER_LAST[name] = k_over
+                rep.append(f"  {name}: {k_over} vertices across the center plane (its guides are not a mirrored pair "
+                           f"near vertical: not split)")
         if band:
             rings.append(name)
             RING_USED[name] = (round(ring_k or 1.0, 3), ring_k is None)
@@ -1543,7 +1565,7 @@ def fold_flap(pat, i, fid, T=None):
     rest of that side above a vent's 38 mm line is the center-back strip, 68 of its 92 vertices, 22 sewn)."""
     st_ = pat['stitch']
     fl_ = pat[f"V{i}"]
-    roll = np.nonzero(pat[f"Lf{i}"] == fid)[0]
+    roll = np.nonzero(np.isin(pat[f"Lf{i}"], np.atleast_1d(fid)))[0]     # fid: one line, or a chain's (place_fold.chain)
     if len(roll) < 3:
         return roll, np.zeros(0, np.int64)
     sewn = np.unique(np.r_[st_[(st_[:, 0] == i) & (st_[:, 2] != i), 1], st_[(st_[:, 2] == i) & (st_[:, 0] != i), 3]])
@@ -1594,7 +1616,7 @@ def _fold_fid(pat, piece, line):
 
 # the side taken out lies at least this far off the side kept (its fabric's thickness if more): at 0.5 mm the two
 # layers crossed 117 times on a shirt's placket after 150 frames, at 1 mm 30 (experiments/fold_one_layer_2026-10-24)
-ONE_LAYER_GAP_MM = 1.0
+from .core.born import MIN_LIFT_MM as ONE_LAYER_GAP_MM
 
 
 def one_layer_for_stage(cfg):
@@ -1641,13 +1663,13 @@ def one_layer_rows(spec, names, pat, tris, offs, notes):
         ab = PF.split_ab(pat, i, fid, tris[i], np.asarray((il or {}).get('pts', ()), float), FH.hand(il)) \
             if fid is not None else None
         if ab is None:
-            notes.append(tx("one layer: {0} {1} does not divide the piece, both layers simulated", pn, ln))
+            notes.append(tx("Merge Fold: {0} {1} does not divide the piece, both layers simulated", pn, ln))
             continue
         roll, sides, a, _ = ab
         ia = 0 if a is None else a
         kept, drop = (sides[ia], sides[1 - ia]) if keep == 'A' else (sides[1 - ia], sides[ia])
         if taken & set(drop.tolist()) or taken & set(kept.tolist()):
-            notes.append(tx("one layer: {0} {1} overlaps another line set to one layer, both layers simulated",
+            notes.append(tx("Merge Fold: {0} {1} overlaps another line set to Merge Fold, both layers simulated",
                             pn, ln))
             continue
         taken |= set(drop.tolist())
@@ -1664,13 +1686,13 @@ def one_layer_rows(spec, names, pat, tris, offs, notes):
         gap = max(float(th or 0.0), ONE_LAYER_GAP_MM)
         wd, wk = float(s[drop].max()), float(-s[kept].min()) if len(kept) else 0.0
         if wd > wk + 1.0:
-            notes.append(tx("one layer: {0} {1}: the side taken out is {2:.1f} mm wider than the side kept",
+            notes.append(tx("Merge Fold: {0} {1}: the side taken out is {2:.1f} mm wider than the side kept",
                             pn, ln, wd - wk))
         st = np.asarray(pat['stitch'])
         own = ((st[:, 0] == i) & np.isin(st[:, 1], drop) & (st[:, 2] != i)) | \
               ((st[:, 2] == i) & np.isin(st[:, 3], drop) & (st[:, 0] != i))
         if own.any():
-            notes.append(tx("one layer: {0} {1}: {2} stitch(es) of the side taken out move to the side kept",
+            notes.append(tx("Merge Fold: {0} {1}: {2} stitch(es) of the side taken out move to the side kept",
                             pn, ln, int(own.sum())))
         # sewn shut to the side kept (a placket's edges): at an angle short of 180 they show open by this much
         same = (st[:, 0] == i) & (st[:, 2] == i)
@@ -1684,14 +1706,14 @@ def one_layer_rows(spec, names, pat, tris, offs, notes):
                 P = np.array([t_, s[dv] * np.cos(th_), s[dv] * np.sin(th_)])
                 Q = np.array([(V[kv] - c) @ u, s[kv], 0.0])
                 op = max(op, float(np.linalg.norm(P - Q)))
-            notes.append(tx("one layer: {0} {1}: the seams closing the fold show {2:.0f} mm open at {3:g} degrees",
+            notes.append(tx("Merge Fold: {0} {1}: the seams closing the fold show {2:.0f} mm open at {3:g} degrees",
                             pn, ln, op, abs(deg)))
         inner = [g.get('line') for g in spec.get('folds', []) if g.get('piece') == pn and g.get('line')
                  and str(g['line']) != ln and _fold_fid(pat, pn, str(g['line'])) is not None
                  and np.isin(np.nonzero(np.asarray(pat[f"Lf{i}"]) == _fold_fid(pat, pn, str(g['line'])))[0],
                              drop).any()]
         if inner:
-            notes.append(tx("one layer: {0} {1}: the side taken out holds the fold of {2}, which follows it",
+            notes.append(tx("Merge Fold: {0} {1}: the side taken out holds the fold of {2}, which follows it",
                             pn, ln, ', '.join(map(str, inner))))
         rows.append({'piece': pn, 'line': ln, 'keep': keep, 'verts': (offs[i] + drop).tolist(),
                      'roll': (offs[i] + roll).tolist(), 'deg': deg, 'gap_mm': gap})
@@ -1978,6 +2000,31 @@ def _from_last_result(job, pat, X, shown=None, redo=(), redo_shown=False, *, tar
     return out, carried
 
 
+def _hold_eligible(spec, pat, carried, taken, continue_job):
+    """The pieces (names) that start untouched from the simulated result the run goes on from: carried from it, not
+    taken from a placed object on screen, their pattern the one that result was dressed with. A pattern edit carried
+    onto the garment without simulating (draft_tool.carry_to_3d) is not a result: its pieces are checked against
+    the simulated result it was carried from. No result: none."""
+    from .core import hold_eligible as HE
+    names = [str(n) for n in pat['names']]
+    if not continue_job or not carried:
+        return []
+    dressed = None
+    try:
+        from . import draft_tool as DT
+        from . import result_reference as RR
+        root = DT._simulated_root(continue_job)
+        text = RR.open_result(root).dressed_spec_text() if root else None
+        if text is not None:
+            dressed = {p['name']: p for p in S.loads(text)['pieces']}
+        elif root is None:
+            dressed = {}                       # a chain of carried edits whose simulated result is gone: unknown
+    except (OSError, ValueError, KeyError, TypeError):
+        dressed = None
+    current = {p['name']: p for p in spec['pieces']}
+    return HE.eligible(names, carried, taken, dressed, current)
+
+
 def job_dir(context, *, owned=False, working=False):
     base = (str(JA.working_root(context)) if working else
             os.path.dirname(bpy.data.filepath) if bpy.data.filepath else tempfile.gettempdir())
@@ -2008,14 +2055,16 @@ def _laid(spec, piece):
             and not PLV.moved_since_made(ob) and not PLV.has_edits(ob))
 
 
-def screen_ready(context, g, only=None):
-    """Required material meshes are current before the shown start is read; unrelated pending edits remain."""
-    from . import shape_sync
+def screen_ready(context, g, only=None, mode=None):
+    """Required material meshes are current before the shown start is read; unrelated pending edits remain. A piece
+    born on another while a simulation ran is shown now on that one (born.follow; a run from the start: where it
+    places that one), so the screen is the start for it too."""
+    from . import shape_sync, born
     spec = store.get(context)[0]
     participants = {p['name'] for p in spec['pieces'] if p.get('enabled',True)}
     if only is not None:participants &= set(only)
     shape_sync.refresh(context, spec, sorted(participants))
-    return ''
+    return MSG.join('; ', born.follow(context, sorted(participants), from_start=(mode == 'START')))
 
 
 def _start_warnings(Xi, V, T_, bvh=None, skip_faces=None):
@@ -2052,8 +2101,8 @@ def _hand_placed(spec, pat, X, bvh=None, tris=None, skip=None, only=None):
     """Pieces whose placed object (placed_view) the user moved, rotated or edited start from it (user decision
     2026-10-10: the guide is only a start). Nothing pushes them clear: vertices inside the body and edges stretched
     over 1.05 are reported as WARNING and the object turns red (user 2026-10-10: warn and go on). Returns (X,
-    indices taken from an object, report lines). skip(i): body faces not counted for piece i (the arms, for a piece
-    not on an arm guide, as the start shape does). only: these pieces alone (the ones a Reset put back)."""
+    indices taken from an object, report lines). skip(i): body faces not counted for piece i. only: these pieces
+    alone (the ones a Reset put back)."""
     from . import diagnose as DG
     obs = PLV.objects(spec)
     names = [str(n) for n in pat['names']]
@@ -2147,12 +2196,30 @@ def _build_key(spec, h):
     # a line's hand (which side a fold calls A) does not change the mesh
     sub['pieces'] = [FH.shape_only(p) for p in spec.get('pieces') or [] if p.get('enabled', True)]
     from .core import internal_sync as IS
-    sub['shareable_pairs'] = [(a, b, IS.compatible(spec, a, b)) for a, b in S.twins(spec)]
+    sub['shareable_pairs'] = [(a, b, _compatible_kept(spec, a, b, IS)) for a, b in S.twins(spec)]
     if spec.get('fold_rows'):
         sub['folded_lines'] = sorted([f['piece'], f['line']] for f in spec.get('folds', [])
                                      if f.get('line') and f.get('deg'))
     txt = json.dumps(sub, ensure_ascii=False, separators=(',', ':'), default=str)
     return hashlib.sha1(txt.encode('utf-8')).hexdigest(), float(h)
+
+
+# internal_sync.compatible of a pair, kept by what it reads: the two pieces, their folds and elastic rows, and the
+# symmetry. 0.2 s on a pants with mirrored folds, asked again on each first outline after a pick (2026-12-16).
+_COMPATIBLE = {}
+
+
+def _compatible_kept(spec, a, b, IS):
+    pcs = {p.get('name'): p for p in spec.get('pieces') or []}
+    k = json.dumps([a, b, pcs.get(a), pcs.get(b), spec.get('symmetry'),
+                    [f for f in spec.get('folds', []) if f.get('piece') in (a, b)],
+                    [e for e in spec.get('elastic', []) if e.get('piece') in (a, b)]],
+                   sort_keys=True, ensure_ascii=False, default=str)
+    if k not in _COMPATIBLE:
+        if len(_COMPATIBLE) > 256:
+            _COMPATIBLE.clear()
+        _COMPATIBLE[k] = IS.compatible(spec, a, b)
+    return _COMPATIBLE[k]
 
 
 def _build_cached(spec, h):
@@ -2250,6 +2317,12 @@ def prewarm_build(spec, h):
     _PREWARM.update(thread=t, key=key, result=None, stop=stop, pending=None)
     t.start()
     return True
+
+
+def prewarm_running():
+    """A background mesh (prewarm_build) still being made."""
+    t = _PREWARM['thread']
+    return t is not None and t.is_alive()
 
 
 def _prewarmed(key):
@@ -2761,12 +2834,13 @@ def _start_shapes_result(pat, tris, X, pairs, rep, short, overlaps):
     return {'pat': pat, 'tris': tris, 'X': X, 'pairs': list(pairs), 'rep': rep, 'short_bands': short,
             'overlaps': overlaps, 'in_body': dict(IN_BODY_LAST), 'closures': dict(CLOSURE_LAST),
             'ring_used': {str(n): RING_USED[str(n)] for n in pat['names'] if str(n) in RING_USED},
-            'ends_used': dict(ENDS_LAST), 'lap_used': dict(LAP_LAST)}
+            'ends_used': dict(ENDS_LAST), 'lap_used': dict(LAP_LAST), 'split': dict(SPLIT_LAST),
+            'over_center': dict(OVER_CENTER_LAST)}
 
 
 def _prepare(context, h=6.0, xinit_from=None, continue_job=None, continue_shown=None, live=False, shapes_only=False,
              redo=(), redo_shown=False, placed_only=False, local=None, new_placed=None, phase_at=None, screen=None, *,
-             _build, _owner=None, for_build=False, _preview_spec=None, _preview_cache=None):
+             _build, _owner=None, for_build=False, _preview_spec=None, _preview_cache=None, _preview_in_body=True):
     """Everything up to the solver input. Returns a job dict (paths, stages) or raises ValueError.
     phase_at: with continue_job, a phase_point dict -- the Phase Sim's own stages from that stage and frame (the shape
     continue_shown, the frame's), not the Continue stages.
@@ -2799,7 +2873,7 @@ def _prepare(context, h=6.0, xinit_from=None, continue_job=None, continue_shown=
         rep_tw = inputs.twin_notes
         pat, tris, cs = saved['pat'], saved['tris'], inputs.settings
         X, rings, rep, short, overlaps = initial_shape(spec, pat, saved['bvh'], saved['body'],
-                                                       arm_faces=saved['arm_faces'], cs=cs)
+                                                       cs=cs, in_body=_preview_in_body)
         X, rep, pairs, _shown = _finish_start_shapes(spec, pat, tris, X, rings, cs, set(), {}, set(),
                                                     rep_tw + saved['rep_o'] + rep, saved['cx'])
         return _start_shapes_result(pat, tris, X, pairs, rep, short, overlaps)
@@ -2818,10 +2892,21 @@ def _prepare(context, h=6.0, xinit_from=None, continue_job=None, continue_shown=
     _resume_gate = _resume_note = None
     _fast_live = live and local is None and bool(cs.get('fast_live'))
     _native_three = live and local is None and bool(cs.get('native_three'))
+    # painted pins (pin_paint.py): only on a run that goes on from the dressed garment. Native 3 takes
+    # them (a force in the same per-color solve); Fast Live does not (it has no pins), and a kept state (live_resume)
+    # was made without them
+    from . import pin_paint as PINP
+    _pin_ob = garment(spec) if (live or continue_job) and local is None and not shapes_only else None
+    # the paint on the placed pieces (painted before a Simulate) counts on any run; a fresh run holds it where it starts
+    _pinned = local is None and not shapes_only and (
+        PINP.has_pins(context, resting=bool(live)))
+    if _pinned and _fast_live:
+        _fast_live = False
+        cs['fast_live'] = False
     if not shapes_only and not (for_build and not _fast_live):
         from . import live_resume
         _resume_gate = live_resume.capture(context, h, spec=_build.source_spec())
-        if live and not (_fast_live or _native_three) and continue_job and local is None and not (redo or new_placed or xinit_from):
+        if live and not (_fast_live or _native_three) and continue_job and local is None and not (redo or new_placed or xinit_from) and not _pinned:
             _resume_dir = _build.job_dir()
             if os.path.abspath(_resume_dir) == os.path.abspath(continue_job):
                 _resume_dir = _build.sibling(_resume_dir, 'resume')
@@ -2850,7 +2935,8 @@ def _prepare(context, h=6.0, xinit_from=None, continue_job=None, continue_shown=
         if hit is not None:
             RING_USED.update(hit.get('ring_used', {}))   # the ring those shapes have (AC9 Piece's Stretch shows it)
             # and the Ends / overlap / closure they were laid with (AC9 Piece shows them on Auto)
-            for last, key in ((ENDS_LAST, 'ends_used'), (LAP_LAST, 'lap_used'), (CLOSURE_LAST, 'closures')):
+            for last, key in ((ENDS_LAST, 'ends_used'), (LAP_LAST, 'lap_used'), (CLOSURE_LAST, 'closures'),
+                              (SPLIT_LAST, 'split'), (OVER_CENTER_LAST, 'over_center')):
                 if key in hit:
                     last.clear()
                     last.update(hit[key])
@@ -2878,45 +2964,19 @@ def _prepare(context, h=6.0, xinit_from=None, continue_job=None, continue_shown=
         tri = np.vstack([tri, t2 + len(co)])
         co = np.vstack([co, c2])
     bvh = _bvh_kept(co, tri) if len(tri) else None  # one BVH while the body and obstacles stay (clearances remembered)
-    if not cs['arm_legacy'] and spec.get('guides', {}).get('torso') and body_only is not None:
-        # the arms (left out of the body while the torso is sewn, and not counted when the torso pieces are placed)
-        # are the faces beyond the torso's half width along x at their height (arm_mask.arm_tris), for the placement
-        # and the solver's stage-1 body alike. Before (settings arm_legacy, was env AC9_SIM_ARM_LEGACY=1): |x| > 1.4 x the half width at the
-        # armpit, which left the inner faces of an A-pose upper arm in the body and pushed a jacket's fronts 31 mm out
-        # (REVIEW_fable_G4_r7 plan A; shirt and trousers unchanged or better, foundation_2026-09-30/RESULT_G3 note 14)
-        gt = spec['guides']['torso']
-        # the torso's half width along x per height: the center loops' largest |x - axis x| (arms left out as in
-        # radius_profile). The largest radius would be the bust, deeper than the sides, and keep the inner arm faces
-        o_ = np.asarray(gt['o'], float)
-        arm_x_ = 0.12 * (body_only.z1 - body_only.z0)
-        zs_ = np.arange(o_[2] + gt['h0'] - 40.0, o_[2] + gt['h1'] + 40.0, 10.0)
-        hw_ = np.zeros(len(zs_))
-        for k_, z_ in enumerate(zs_):
-            if body_only.z0 < z_ < body_only.z1:
-                L_ = [P_ for P_ in body_only.loops(z_) if abs(P_[:, 0].mean()) < arm_x_]
-                if L_:
-                    hw_[k_] = np.abs(np.vstack(L_)[:, 0] - o_[0]).max()
-        if (hw_ > 0).any():
-            hw_ = np.interp(zs_, zs_[hw_ > 0], hw_[hw_ > 0])
-        spec['body'] = dict(spec.get('body', {}), torso_profile={
-            'o': [float(gt['o'][0]), float(gt['o'][1])], 'zs': [float(z) for z in zs_], 'rs': [float(r) for r in hw_],
-            'pad': float(cs['arm_profile_pad_mm'])})
-    arm_faces = np.zeros(len(tri), bool)
-    if body_only is not None:
-        arm_faces[:len(body_only.T)] = arm_mask.arm_tris(co[body_only.T].mean(1), recipe.drop_arms(spec))
     if _preview_spec is not None and _preview_cache is not None:
         _preview_cache['inputs'] = dict(spec=spec, pat=pat, tris=tris, cs=cs, bvh=bvh, body=body_only,
-                                         arm_faces=arm_faces, rep_o=rep_o, cx=cx)
-    X, rings, rep2, short_bands, overlaps = initial_shape(spec, pat, bvh, body_only, arm_faces=arm_faces, cs=cs)
+                                         rep_o=rep_o, cx=cx)
+    # the hover's first outline after a pick asks no start-in-body report either (_preview_in_body)
+    X, rings, rep2, short_bands, overlaps = initial_shape(spec, pat, bvh, body_only, cs=cs,
+                                                          in_body=_preview_in_body)
     rep2 = rep_pose + rep_tw + rep_o + rep2
     # pieces whose placed object the user moved start from it (placed_view): before the folds and the small parts
     # placed sewn on, so a cuff follows a sleeve moved by hand; a piece so taken is not folded or moved again. Not on
     # Continue / Live: they start from the last result
     took = set()
     if not shapes_only and not continue_job:
-        pl_h = spec.get('placement', {})
-        nm_h = [str(n) for n in pat['names']]
-        X, took, rep_h = _hand_placed(spec, pat, X, bvh, tris, skip=lambda i: arm_skip(pl_h.get(nm_h[i]), arm_faces))
+        X, took, rep_h = _hand_placed(spec, pat, X, bvh, tris)
         rep2 = rep2 + rep_h
     # the start plan, first (core/start_plan.py): a piece drawn on screen by its placed object moved by hand, or the
     # mirrored half of such a pair, starts from that shape, read when the run was pressed. Taken here, before the
@@ -2932,7 +2992,6 @@ def _prepare(context, h=6.0, xinit_from=None, continue_job=None, continue_shown=
         plan_f = SP.plan(shapes_f, nm_f, sources_f)
         X, _moved_f, taken_f = SP.take(plan_f, shapes_f, sources_f, [pat[f"V{i}"] for i in range(len(nm_f))], X,
                                        _bary_map_extend)
-        pl_f = spec.get('placement', {})
         for n_ in taken_f:
             i_ = nm_f.index(n_)
             front[i_] = np.asarray(X[i_], float).copy()
@@ -2941,8 +3000,7 @@ def _prepare(context, h=6.0, xinit_from=None, continue_job=None, continue_shown=
             if i_ in took:                            # said already by _hand_placed, from the same shape
                 continue
             took.add(i_)
-            skip_ = arm_skip(pl_f.get(n_), arm_faces)
-            warn_ = _start_warnings(front[i_], pat[f"V{i_}"], tris[i_], bvh, skip_)
+            warn_ = _start_warnings(front[i_], pat[f"V{i_}"], tris[i_], bvh)
             if warn_:
                 rep2 = rep2 + [f"  {n_}: WARNING it starts as shown with {', '.join(warn_)}"]
                 try:                                  # red on its object (a mirrored half: its leading object), as
@@ -3006,10 +3064,8 @@ def _prepare(context, h=6.0, xinit_from=None, continue_job=None, continue_shown=
         if redo and redo_shown and continue_shown is not None:
             rep2 = rep2 + [f"  put back by Reset, from the garment's shape: {', '.join(sorted(redo))}"]
         elif redo:
-            pl_h = spec.get('placement', {})
             nm_h = [str(n) for n in pat['names']]
-            X, took_r, rep_h = _hand_placed(spec, pat, X, bvh, tris, skip=lambda i: arm_skip(pl_h.get(nm_h[i]), arm_faces),
-                                          only=set(redo))
+            X, took_r, rep_h = _hand_placed(spec, pat, X, bvh, tris, only=set(redo))
             X = _mirror_hand(X, took_r, [p for p in pairs0 if nm_h[p[0]] in redo and nm_h[p[1]] in redo], spec,
                              nm_h)
             rep2 = rep2 + [f"  put back by Reset, from their adjusted shapes: {', '.join(sorted(redo))}"] + rep_h
@@ -3030,6 +3086,7 @@ def _prepare(context, h=6.0, xinit_from=None, continue_job=None, continue_shown=
     # A safety net for now: the steps above still make the starts and this replaces what they made for the pieces
     # it holds, saying how far off they were (each WARNING is a fault left in a step)
     start_plan = None
+    sp_taken = []
     if screen is not None and not xinit_from:
         from .core import start_plan as SP
         shapes_s, sources_s = screen
@@ -3040,13 +3097,11 @@ def _prepare(context, h=6.0, xinit_from=None, continue_job=None, continue_shown=
         # what the log says about the starts comes from the plan: the steps' lines lose the pieces it took
         rep2 = SP.drop_from_steps(rep2, sp_taken) + SP.report(start_plan, sp_taken) + SP.lines(start_plan, sp_moved)
         if sp_taken:
-            pl_s = spec.get('placement', {})
             for n_ in sp_taken:
                 i_ = nm_s.index(n_)
                 if i_ in took:                        # said already by _hand_placed, from the same shape
                     continue
-                skip_ = arm_skip(pl_s.get(n_), arm_faces)
-                warn_ = _start_warnings(np.asarray(X[i_], float), pat[f"V{i_}"], tris[i_], bvh, skip_)
+                warn_ = _start_warnings(np.asarray(X[i_], float), pat[f"V{i_}"], tris[i_], bvh)
                 if warn_:
                     rep2 = rep2 + [f"  {n_}: WARNING it starts as shown with {', '.join(warn_)}"]
                     try:                              # red on its object (a mirrored half: its leading object), as
@@ -3056,6 +3111,10 @@ def _prepare(context, h=6.0, xinit_from=None, continue_job=None, continue_shown=
                             DG.mark(ob_, 'hand', None, ', '.join(warn_))
                     except Exception:                 # noqa: BLE001
                         pass
+    # the pieces sew_first may hold still while another is sewn on (core/hold_eligible.py): only the ones that start
+    # untouched from the result this run goes on from -- a closed seam alone is not a garment that is done
+    hold_eligible = _hold_eligible(spec, pat, carried, set(sp_taken) | {str(pat['names'][i_]) for i_ in front},
+                                   continue_job)
     arrays = PP.assemble(pat, tris, X)
     names, offs, F_all, fp, flat, Xinit, E_st = (arrays.names, arrays.offsets, arrays.triangles,
                                               arrays.face_pieces, arrays.flat, arrays.initial, arrays.stitches)
@@ -3201,7 +3260,7 @@ def _prepare(context, h=6.0, xinit_from=None, continue_job=None, continue_shown=
     ol_notes = []
     ol_rows = one_layer_rows(spec, names, pat, tris, offs, ol_notes)
     if ol_rows:
-        rep2 = rep2 + [f"  one layer: " + ', '.join(f"{r_['piece']} {r_['line']} (keeps {r_['keep']}, "
+        rep2 = rep2 + [f"  merge fold: " + ', '.join(f"{r_['piece']} {r_['line']} (keeps {r_['keep']}, "
                                                     f"{len(r_['verts'])} vertices bound)" for r_ in ol_rows)]
     rep2 = rep2 + [f"  {n_}" for n_ in ol_notes]
 
@@ -3235,6 +3294,11 @@ def _prepare(context, h=6.0, xinit_from=None, continue_job=None, continue_shown=
             cfg['params_file'] = os.path.join(d, 'params.json')
             if os.path.exists(cfg['params_file']):
                 os.remove(cfg['params_file'])
+            # painted pins moved in Live (pin_live): the moves asked and the solver's answer; old ones not read
+            for k_, n_ in (('pin_move_file', 'pin_move.json'), ('pin_state_file', 'pin_state.json')):
+                cfg[k_] = os.path.join(d, n_)
+                if os.path.exists(cfg[k_]):
+                    os.remove(cfg[k_])
             if not (props.local_gravity if local is not None else props.live_gravity) or no_support:
                 cfg['gravity_z'] = 0.0
             # the frames a Live run keeps besides its first and last: every one with Keep Simulate Frames on, none
@@ -3244,7 +3308,8 @@ def _prepare(context, h=6.0, xinit_from=None, continue_job=None, continue_shown=
         if cfg.get('sew_first'):
             # Freeze Garment While Sewing (user 2026-11-24, DECISIONS cloth-sim-hold-garment-while-sewing-2026-11-24):
             # off, both sides of a stitch pull and the garment rises toward the re-placed piece
-            cfg['sew_first'] = dict(cfg['sew_first'], hold=bool(props.hold_while_sewing))
+            cfg['sew_first'] = dict(cfg['sew_first'], hold=bool(props.hold_while_sewing),
+                                    eligible=hold_eligible)
         # TEST (user decision 2026-09-30 night, DECISIONS cloth-sim-fold-bake-2026-09-30): a fold that never opens
         # again (a back vent pressed and stitched down) is taken out of the simulation: its turned side follows the
         # piece as a second layer (bound to the nearest triangle of the rest of the piece when the stage starts), so
@@ -3529,6 +3594,11 @@ def _prepare(context, h=6.0, xinit_from=None, continue_job=None, continue_shown=
             stg = [(label, dict(cfg, hstar_rows=True)) for label, cfg in stg]
         _resume_note = 'Simulate restarts from the shown shape; velocity and contact history are reset'
         rep2 = rep2 + [_resume_note]
+    if _pinned:
+        _pins, _pin_notes = PINP.run_pins(_pin_ob, names, flat, fp, F_all, resting=bool(live))
+        if _pins:
+            stg = [(label, dict(cfg, pins=_pins)) for label, cfg in stg]
+        rep2 = rep2 + _pin_notes
     for k, (label, cfg) in enumerate(stg):
         sd = os.path.join(d, f"s{k + 1}")
         os.makedirs(sd, exist_ok=True)
@@ -3886,15 +3956,15 @@ def retired_running():
     return _session_pending_collect() or _legacy_retired_running()
 
 
-def _session_snapshot(context):
+def _session_snapshot(context, *, allow_empty=False):
     """Blender data only. No existence checks, job reads, GPU query or launch."""
     from . import distribution as runtime
     if runtime.worker_blocked():return None
     props=context.scene.ac9_cloth_sim
     spec=store.get(context)[0]
-    if spec is None:return None
+    if spec is None and not allow_empty:return None
     prefs=addon_prefs(context)
-    g=garment(spec)
+    g=garment(spec) if spec is not None else None
     jobs=[]
     if g is not None:
         path=g.get('ac9_job')
@@ -4916,6 +4986,8 @@ def _stop_on_load(*_):
     _PREPARED_TARGET.update(key=None,attempted=None,idle=0.0)
     cls = AC9_OT_SimDress
     owner = getattr(cls, '_active_instance', None)
+    from . import pin_live as _PL
+    _PL.end(owner)                     # the pins' outlines are drawn by the run; not over the next file
     seen = set()
     for proc, stages in ((cls._proc, cls._stage_dirs),
                          (getattr(owner, 'proc', None), getattr(owner, 'stage_dirs', ()))):
@@ -5251,6 +5323,8 @@ def push_before_run(context):
     if bpy.app.background:
         return False
     try:
+        from . import pin_paint as PINP
+        PINP.before_run(context)        # painting pins ends, a canvas goes (its paint is in the pins' record)
         if context.mode != 'OBJECT' and context.object is not None:
             bpy.ops.object.mode_set(mode='OBJECT')
         UG.push("Before AC9 Cloth Sim")
@@ -5346,10 +5420,24 @@ class AC9_OT_SimDress(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
+        from . import distribution
+        if distribution.initial_prepare_elapsed() is not None and not cls.running():
+            cls.poll_message_set(tx('Simulation becomes available when preparation finishes.'))
+            return False
         spec = store.get(context)[0]
-        # pieces laid flat run without a body or guides (user 2026-11-10)
-        return spec is not None and ((bool(spec.get('guides')) and context.scene.ac9_cloth_sim.body is not None)
-                                     or any(S.is_flat(p) for p in spec.get('placement', {}).values()))
+        if spec is None:
+            cls.poll_message_set(tx("No pattern yet: Import BOM, or draw a piece"))
+            return False
+        # pieces laid flat run without a body or guides (user 2026-11-10), and pieces round a guide of their own (added
+        # at the 3D cursor: a bag's, core/guide_kind.attached)
+        if ((bool(spec.get('guides')) and context.scene.ac9_cloth_sim.body is not None)
+                or any(S.is_flat(p) or not _on_body_guide(spec, p) for p in spec.get('placement', {}).values())):
+            return True
+        if not spec.get('placement'):
+            cls.poll_message_set(tx("No placed shape yet (Place it)"))
+        else:
+            cls.poll_message_set(tx("Pieces on the body's guides need the body and its guides (Body)"))
+        return False
 
     # the run on screen, kept on the class: pressing the running button again stops it as Esc does (user 2026-10-13:
     # "stopping is pressing the same button again"; a second press used to start a second run and fail). The
@@ -5596,7 +5684,7 @@ class AC9_OT_SimDress(bpy.types.Operator):
             # the shapes on screen now, before anything is written into the garment or taken away: each piece's
             # start is compared with them after prepare (start_check; a check only, it never stops the run)
             try:
-                note_r = screen_ready(context, g, only=local)
+                note_r = screen_ready(context, g, only=local, mode=self.mode)
                 if note_r:
                     self.report({'INFO'}, note_r)
             except Exception as exc:                  # noqa: BLE001 -- the run goes on as before
@@ -6970,7 +7058,7 @@ class AC9_OT_SimDress(bpy.types.Operator):
         # every other key). The key is taken and one line says to stop first. The Edit menu's Undo is not a key
         # and still gets through (_garment covers that).
         if UG.is_undo_event(context, event):
-            self.report({'INFO'}, MSG.message("Stop the simulation (Esc) before undo"))
+            self.report({'WARNING'}, MSG.message("Stop the simulation (Esc) before undo"))
             return {'RUNNING_MODAL'}
         if getattr(self, '_pending_stop', None) is not None:
             type(self)._running_t = time.time()
@@ -6992,6 +7080,18 @@ class AC9_OT_SimDress(bpy.types.Operator):
                 MSG.set_status(context.scene.ac9_cloth_sim, MSG.message("stopped, but the frames were not loaded: {0}", exc))
                 return self._end(context, {'CANCELLED'})
             return self._end(context, {'CANCELLED'} if self.failed else {'FINISHED'})
+        if self.mode == 'LIVE' and getattr(self, '_pinlive', None) and self._pinlive.get('drag') is not None:
+            # a pin drag ends on more than the left button's release: a right click, Esc or the window left put the
+            # pin back and the Live goes on (as G / R, owner 12/15); a new left press (the release missed) lets it go
+            from . import pin_live as PL
+            if PL.interrupt(self, context, event):
+                return {'RUNNING_MODAL'}
+        if self.mode == 'LIVE' and self.proc is not None and self._grab is None and self._stroke is None:
+            # G / R on the selected pin (pin_live, owner 12/15): while it goes every key and click is the pin's, Esc
+            # and a right click put the pin back and do not stop the Live
+            from . import pin_live as PL
+            if PL.key_event(self, context, event):
+                return {'RUNNING_MODAL'}
         if event.type in ('LEFTMOUSE',) and os.environ.get('AC9_SIM_DEBUG_EVENTS'):
             with open(os.path.join(self.info['dir'], 'events.txt'), 'a') as f_:
                 f_.write(f"{event.type} {event.value} ctrl={event.ctrl} grab={self._grab is not None}" + chr(10))
@@ -7005,7 +7105,7 @@ class AC9_OT_SimDress(bpy.types.Operator):
             if self._stroke_at(context, event, start=True):
                 return {'RUNNING_MODAL'}
             if self._view_at(context, event) is not None:
-                self.report({'INFO'}, MSG.message("Ctrl+Shift+drag: no cloth under the mouse"))
+                self.report({'WARNING'}, MSG.message("Ctrl+Shift+drag: no cloth under the mouse"))
                 return {'RUNNING_MODAL'}
         if (self.mode in LIVE_MODES and self.proc is not None and event.type == 'LEFTMOUSE' and event.ctrl
                 and event.value == 'PRESS'):
@@ -7031,7 +7131,13 @@ class AC9_OT_SimDress(bpy.types.Operator):
                 return {'RUNNING_MODAL'}
             if self._view_at(context, event) is not None:
                 # a miss over the viewport is not passed on: it would start a box select
-                self.report({'INFO'}, MSG.message("Ctrl+drag: no cloth under the mouse"))
+                self.report({'WARNING'}, MSG.message("Ctrl+drag: no cloth under the mouse"))
+                return {'RUNNING_MODAL'}
+        # a painted pin's area dragged with no modifier moves the pin (pin_live; Ctrl and Ctrl+Shift above stay the
+        # cloth's grab and brush, on a pin too). A press on a pin is the pin's: let go unmoved = select it
+        if self.mode == 'LIVE' and self.proc is not None and self._grab is None and self._stroke is None:
+            from . import pin_live as PL
+            if PL.on_event(self, context, event):
                 return {'RUNNING_MODAL'}
         if self._grab is not None:
             if event.type == 'MOUSEMOVE':
@@ -7103,6 +7209,9 @@ class AC9_OT_SimDress(bpy.types.Operator):
             self._try_release()
             if self.mode in LIVE_MODES and self.proc is not None:
                 self._write_params(context)
+            if self.mode == 'LIVE' and self.proc is not None:
+                from . import pin_live as PL
+                PL.tick(self)
             try:
                 self._poll(context)
             except Exception as exc:
@@ -7129,6 +7238,8 @@ class AC9_OT_SimDress(bpy.types.Operator):
 
     def _end(self, context, r):
         _trace('frontend_end_begin', job=self.info['dir'])
+        from . import pin_live as PL
+        PL.end(self)
         _session_reserve(False)
         waiting=getattr(self,'_prepared_wait',None)
         if waiting is not None:
@@ -7289,7 +7400,7 @@ class AC9_OT_SimMirrorResult(bpy.types.Operator):
         off = {pc['name'] for pc in spec['pieces'] if S.piece_state(pc) == 'off_all'}
         have = set(garment_pieces(g)) - hidden - off
         if not any(s_ in have and t_ in have for s_, t_ in todo):
-            cls.poll_message_set(NOT_SIMULATED_PAIR)
+            cls.poll_message_set(tx(NOT_SIMULATED_PAIR))
             return False
         return True
 
@@ -7586,7 +7697,19 @@ def sync_hidden(g, spec):
 
 def hide_pieces(g, names):
     """Hide the garment's vertices of pieces `names` (a Mask modifier on a vertex group, first in the stack); none:
-    the modifier and the group go."""
+    the modifier and the group go. The active vertex group stays the one it was: a group made new becomes the active
+    one, and in Weight Paint the brush then painted into the hiding group, so every stroke after an undo hid what it
+    touched (every undo draws this group again, display_state._on_undo)."""
+    act = g.vertex_groups.active.name if g.vertex_groups.active is not None else None
+    try:
+        _hide_pieces(g, names)
+    finally:
+        i = g.vertex_groups.find(act) if act and act != HIDE_GROUP else -1
+        if i >= 0:
+            g.vertex_groups.active_index = i
+
+
+def _hide_pieces(g, names):
     # The mesh owns display membership, even when the external job is absent.
     ids = None
     if names:
@@ -7872,9 +7995,16 @@ class AC9_OT_SimReset(bpy.types.Operator):
     @classmethod
     def poll(cls, context):
         spec = store.get(context)[0]
-        if spec is None or AC9_OT_SimDress.running():
+        if spec is None:
+            cls.poll_message_set(tx("No pattern yet: Import BOM, or draw a piece"))
             return False
-        return garment(spec) is not None or bool(PLV.objects(spec))
+        if AC9_OT_SimDress.running():
+            cls.poll_message_set(tx("Not while a simulation runs"))
+            return False
+        if garment(spec) is None and not PLV.objects(spec):
+            cls.poll_message_set(tx("Nothing to go back from: no simulated garment or placed piece"))
+            return False
+        return True
 
     def _names(self, context, spec):
         """The selected pieces that are on and placed, with their pairs ([] = the whole garment)."""
@@ -8030,7 +8160,8 @@ class AC9ClothSimPreferences(bpy.types.AddonPreferences):
         default=False, update=_latency_changed)
 
     def draw(self, context):
-        from . import distribution
+        from . import distribution, manual_links
+        manual_links.draw_preferences(self.layout)
         distribution.draw(self.layout, context)
         self.layout.prop(self, "newton_python")
         self.layout.prop(self, "simulation_work_dir")
@@ -8126,7 +8257,7 @@ class AC9_OT_SimCleanUp(bpy.types.Operator):
     def execute(self, context):
         n, freed = BR.clean_up()
         if not n:
-            self.report({'INFO'}, MSG.message("No old runs to delete"))
+            self.report({'WARNING'}, MSG.message("No old runs to delete"))
             return {'CANCELLED'}
         MSG.set_status(context.scene.ac9_cloth_sim, MSG.message("{0} old run(s) deleted, {1:.0f} MB freed", n, freed / 1e6))
         self.report({'INFO'}, MSG.current_message(context.scene.ac9_cloth_sim))

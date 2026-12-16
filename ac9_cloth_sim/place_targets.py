@@ -102,11 +102,41 @@ def _pick(context, event):
     return None
 
 
+def _model_area(context):
+    """This window's 3D view that is not the pattern view (the largest one), with its WINDOW region, else None."""
+    screen = getattr(context.window, 'screen', None)
+    if screen is None:
+        return None
+    from . import silhouette as SIL
+    found = []
+    for area in screen.areas:
+        if area.type != 'VIEW_3D':
+            continue
+        region = next((r for r in area.regions if r.type == 'WINDOW'), None)
+        if region is None:
+            continue
+        with context.temp_override(area=area, region=region, space_data=area.spaces.active):
+            if SIL.pattern_view(context):
+                continue
+        found.append((area.width * area.height, area, region))
+    if not found:
+        return None
+    _size, area, region = max(found, key=lambda f: f[0])
+    return area, region
+
+
 def invoke(op, context, event):
     global _active
     if _active is not None:
         op.report({'WARNING'}, MSG.message("Finish or cancel the current target selection first"))
         return {'CANCELLED'}
+    if context.window is not None and (context.area is None or context.area.type != 'VIEW_3D'):
+        # pressed in the Tool tab (the Properties editor): the targets are picked in this window's 3D view, not the
+        # pattern view (user 2026-12-11: Part to Seam is the Tool tab's Action now, as the right-click menu's)
+        target = _model_area(context)
+        if target is not None:
+            with context.temp_override(area=target[0], region=target[1], space_data=target[0].spaces.active):
+                return invoke(op, context, event)
     if context.window is None or context.area is None or context.area.type != 'VIEW_3D':
         op.report({'WARNING'}, MSG.message("Start this tool in a 3D View"))
         return {'CANCELLED'}
@@ -134,8 +164,13 @@ def invoke(op, context, event):
                           area=context.area.as_pointer() if context.area else 0)
     _build_geometry(op, context, got)
     op._pick_state['handles'] = [
-        bpy.types.SpaceView3D.draw_handler_add(_draw_lines, (op,), 'WINDOW', 'POST_VIEW'),
-        bpy.types.SpaceView3D.draw_handler_add(_draw_text, (op,), 'WINDOW', 'POST_PIXEL')]
+        bpy.types.SpaceView3D.draw_handler_add(_draw_lines, (op,), 'WINDOW', 'POST_VIEW')]
+    # the lines at the upper left of the 3D view it was started in (the others in the window showed it too)
+    from . import say
+    area = op._pick_state['area']
+    say.next_step(context, op, lambda: _lines(op),
+                  where=lambda c: not area or (c.area is not None and c.area.as_pointer() == area),
+                  alive=lambda: getattr(op, '_pick_state', None) is not None)
     _active = op
     context.workspace.status_text_set(tx("Choose targets: click; Shift-click add/remove; A all; Enter apply; Esc cancel"))
     context.window_manager.modal_handler_add(op)
@@ -210,14 +245,11 @@ def _draw_lines(op):
         gpu.state.blend_set(old_blend)
 
 
-def _draw_text(op):
-    context = bpy.context
+def _lines(op):
+    """What the upper-left lines say now (say.next_step): who moves, the targets, the keys, the last note."""
     state = getattr(op, '_pick_state', None)
-    if not state or context.window.as_pointer() != state['window']:
-        return
-    # only in the 3D view it was started in (the others in the window showed it too)
-    if state.get('area') and (context.area is None or context.area.as_pointer() != state['area']):
-        return
+    if not state:
+        return []
     lines = [tx("Moving: {0}", ', '.join(state['movers']))]
     if state['followers']:
         lines.append(tx("Pair follows: {0}", ', '.join(state['followers'])))
@@ -225,17 +257,7 @@ def _draw_text(op):
               tx("Click target; Shift-click add/remove; A all; Enter apply; Esc cancel")]
     if state['note']:
         lines.append(state['note'])
-    blf.size(0, 13)
-    # clear of the toolbar (it was drawn at x = 24 under it; 2026-11-12)
-    from . import ui as U
-    from . import text_band
-    x, y = U.view_text_origin(context, 150)
-    items = []
-    for line in lines:
-        for text in wrap(line, max(24, int((context.region.width - x) / 7) - 6)):
-            items.append((x, y, text, (1., 1., 1., 1.)))
-            y -= 20
-    text_band.draw(0, items)
+    return lines
 
 
 def finish(op, context):
@@ -245,6 +267,8 @@ def finish(op, context):
         for handle in state['handles']:
             bpy.types.SpaceView3D.draw_handler_remove(handle, 'WINDOW')
         op._pick_state = None
+    from . import say
+    say.clear(op)
     if _active is op:
         _active = None
     context.workspace.status_text_set(None)

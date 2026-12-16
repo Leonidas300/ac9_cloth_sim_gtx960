@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 from types import ModuleType, SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 PKG = 'heal_fixture'
@@ -64,6 +65,131 @@ class Layout:
 
 
 class RuntimeHeal(unittest.TestCase):
+    def test_elapsed_redraw_is_once_per_displayed_second_and_only_status_surfaces(self):
+        counts={kind:0 for kind in ('VIEW_3D','PROPERTIES','PREFERENCES','OUTLINER','TEXT_EDITOR')}
+        def area(kind):
+            def redraw():counts[kind]+=1
+            return SimpleNamespace(type=kind,tag_redraw=redraw)
+        self.bpy.context.window_manager=SimpleNamespace(windows=[SimpleNamespace(
+            screen=SimpleNamespace(areas=[area(k) for k in counts]))])
+        self.d._FIRST_PREPARE=SimpleNamespace(busy=True,state='loading',started_at=100.)
+        with patch.object(self.d.time,'monotonic',return_value=132.):
+            for _ in range(5):self.d._redraw_initial_prepare()
+        self.assertEqual(counts,dict(VIEW_3D=1,PROPERTIES=1,PREFERENCES=1,OUTLINER=0,TEXT_EDITOR=0))
+        with patch.object(self.d.time,'monotonic',return_value=133.):self.d._redraw_initial_prepare()
+        self.assertEqual(counts,dict(VIEW_3D=2,PROPERTIES=2,PREFERENCES=1,OUTLINER=0,TEXT_EDITOR=0))
+        self.d._FIRST_PREPARE.busy=False;self.d._FIRST_PREPARE.state='ready'
+        self.d._redraw_initial_prepare()
+        self.assertEqual(counts,dict(VIEW_3D=3,PROPERTIES=3,PREFERENCES=2,OUTLINER=0,TEXT_EDITOR=0))
+
+    def test_queue_clock_is_adopted_by_worker_and_end_clears_elapsed(self):
+        self.d._REGISTERED=True;self.d._INSTALL_GENERATION=3
+        self.d._FIRST_PREPARE_REQUESTED_AT=90.
+        self.d._FIRST_PREPARE_REQUESTED=False
+        self.d._workers_released=lambda **kw:True
+        self.d.worker_blocked=lambda:False
+        calls=[]
+        dress=ModuleType(PKG+'.dress')
+        dress.standby_enabled=lambda ctx:True
+        dress._session_snapshot=lambda ctx,**kw:{}
+        dress._gpu_free_mb=lambda:4096
+        dress.STANDBY_MIN_FREE_MB=1024
+        dress.standby_wake=lambda ctx:calls.append('wake')
+        core=ModuleType(PKG+'.core');core.__path__=[]
+        first=ModuleType(PKG+'.core.first_prepare')
+        first.FirstPrepare=lambda *a:SimpleNamespace(busy=True,state='loading',started_at=100.)
+        with patch.dict(sys.modules,{PKG+'.dress':dress,PKG+'.core':core,PKG+'.core.first_prepare':first}),\
+             patch.object(self.d.time,'monotonic',return_value=110.):
+            self.d.prepare_after_install(self.bpy.context,generation=3)
+            self.assertIsNone(self.d._FIRST_PREPARE_REQUESTED_AT)
+            self.assertEqual(self.d.initial_prepare_elapsed(),20.)
+            self.assertEqual(self.d._FIRST_PREPARE_TICK(),.2)
+            job=self.d._FIRST_PREPARE
+            job.state='ready'
+            self.assertEqual(self.d.initial_prepare_state(),'loading')
+            job.busy=False
+            self.assertIsNone(self.d.initial_prepare_elapsed())
+            self.assertIsNone(self.d._FIRST_PREPARE_TICK())
+            self.assertEqual(calls,['wake'])
+
+    def test_disabled_install_generation_cannot_start_delayed_preparation(self):
+        self.d._REGISTERED = True
+        self.d._INSTALL_GENERATION = 3
+        self.d.request_initial_prepare(3)
+        callback = self.d._PREPARE_REQUEST_TICK
+        self.d._REGISTERED = False
+        self.assertIsNone(callback())
+        self.d._REGISTERED = True
+        self.d._INSTALL_GENERATION = 4
+        self.assertIsNone(callback())
+        self.assertIsNone(self.d._FIRST_PREPARE)
+
+    def test_request_survives_pending_owner_retirement(self):
+        self.d._REGISTERED = True
+        self.d._INSTALL_GENERATION = 3
+        released, calls = [False], []
+        dress = ModuleType(PKG+'.dress')
+        dress.AC9_OT_SimDress = SimpleNamespace(running=lambda: None)
+        dress.standby_enabled = lambda ctx: True
+        dress.standby_end = lambda reason: calls.append(reason)
+        self.d._workers_released = lambda **kw: released[0]
+        self.d.prepare_after_install = lambda ctx, **kw: calls.append(kw)
+        with patch.dict(sys.modules, {PKG+'.dress': dress}):
+            self.d.request_initial_prepare(3)
+            self.assertTrue(self.d.worker_blocked())
+            self.assertIn('continue creating patterns', self.d.launch_error())
+            self.assertEqual(self.d._PREPARE_REQUEST_TICK(), .2)
+            released[0] = True
+            self.assertIsNone(self.d._PREPARE_REQUEST_TICK())
+        self.assertEqual(calls, ['initial_compute_preparation', {'generation': 3}])
+        self.assertFalse(self.d._FIRST_PREPARE_REQUESTED)
+
+    def test_acquisition_and_first_prepare_both_block_runtime_replacement(self):
+        dress = ModuleType(PKG+'.dress')
+        dress.AC9_OT_SimDress = SimpleNamespace(running=lambda: None)
+        dress._LIVE_SESSION = None
+        dress._SESSION_ACQUIRE = object()
+        dress._STANDBY = {'proc': None}
+        dress._PREPARED = SimpleNamespace(candidate=None)
+        dress.retired_running = lambda: False
+        self.d._workers_released = self.original_workers_released
+        self.d.contract = lambda: True
+        with patch.dict(sys.modules, {PKG+'.dress': dress}):
+            self.assertFalse(self.d._workers_released())
+            with self.assertRaisesRegex(RuntimeError, 'Release the owned'):
+                self.d.restore_local(self.bpy.context)
+            dress._SESSION_ACQUIRE = None
+            self.assertTrue(self.d._workers_released())
+            self.d._FIRST_PREPARE = SimpleNamespace(busy=True)
+            self.assertFalse(self.d._workers_released())
+            with self.assertRaisesRegex(RuntimeError, 'Release the owned'):
+                self.d.restore_local(self.bpy.context)
+
+    def test_checking_explains_editing_without_claiming_simulation_ready(self):
+        self.d._REPAIR = SimpleNamespace(state='validating', busy=True, cancellable=False)
+        layout = Layout()
+        self.d.draw(layout, self.bpy.context)
+        self.assertIn(self.d.EDIT_WHILE_PREPARING, layout.labels)
+        self.assertIn(self.d.SIMULATION_AFTER_PREPARING, layout.labels)
+        self.assertIn('You can close Preferences and start working.', layout.labels)
+        self.assertNotIn('Runtime ready', layout.labels)
+
+    def test_installer_alone_does_not_claim_preferences_can_close(self):
+        self.d._INSTALLING = True
+        layout = Layout()
+        self.d.draw(layout, self.bpy.context)
+        self.assertNotIn('You can close Preferences and start working.', layout.labels)
+
+    def test_initial_preparation_blocks_worker_launch_but_not_drawing(self):
+        self.d._FIRST_PREPARE = SimpleNamespace(state='loading', busy=True)
+        self.assertTrue(self.d.worker_blocked())
+        self.assertIn('continue creating patterns', self.d.launch_error())
+        layout = Layout()
+        self.d.draw(layout, self.bpy.context)
+        self.assertIn(self.d.EDIT_WHILE_PREPARING, layout.labels)
+        self.d._FIRST_PREPARE = SimpleNamespace(state='failed', busy=False)
+        self.assertFalse(self.d.worker_blocked())
+
     def setUp(self):
         self.d, self.bpy, self.saved = load()
         self.repairs = []
@@ -74,6 +200,7 @@ class RuntimeHeal(unittest.TestCase):
         self.d._MISSING = False
         self.d.runtime_enabled = lambda context: True
         self.d.dependencies_present = lambda: False
+        self.original_workers_released = self.d._workers_released
         self.d._workers_released = lambda: True
         self.d.begin_repair = lambda context, **kw: self.repairs.append(context)
         self.notices = []

@@ -20,6 +20,7 @@ from . import pattern_view as PV
 from . import placement as PL
 from . import store
 from .core import body_axes as BA
+from .core import guide_kind as GK
 from .core import mesh_to_spec as M2S
 from .core import spec as S
 
@@ -129,7 +130,9 @@ class AC9_OT_SimFromMesh(bpy.types.Operator):
             else:
                 gd, m = BA.guides(BA.Body(bco, btri))
                 guides, info = BA.to_json(gd), PL.body_info(props.body, m)
-            spec, job, rep = M2S.convert(ob.name, co, tri, uv, guides)
+            # the pieces go round the six found on the body only: a guide a person added (a tail, a bag's) is not
+            # chosen for a piece by how evenly it wraps (core/mesh_to_spec.place_on_guides)
+            spec, job, rep = M2S.convert(ob.name, co, tri, uv, GK.auto(guides))
         except M2S.MeshError as exc:
             self.report({'ERROR'}, MSG.message("From Mesh: {0}", exc))
             return {'CANCELLED'}

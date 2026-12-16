@@ -54,8 +54,6 @@ DEFAULTS = {
     # TEST options (were environment variables AC9_SIM_*; their effect is described where they are used)
     'ring_pieces': [],               # pieces laid side by side as a ring, when the spec names none (AC9_SIM_RING)
     'no_stack': [],                  # pieces not stacked outside the pieces they overlap (AC9_SIM_NO_STACK)
-    'arm_legacy': False,             # the older arm cut |x| > 1.4 x half width (AC9_SIM_ARM_LEGACY)
-    'arm_profile_pad_mm': 5.0,       # pad of the torso's half-width profile (AC9_SIM_ARM_PROFILE_PAD)
     'prefold_torso': None,           # None, 'all' or ["piece|line", ...]: torso folds folded at placement (AC9_SIM_PREFOLD)
     'twin_swap': False,              # mesh the mirrored twin, mirror into the other (AC9_SIM_TWIN_SWAP)
     'fold_free': [],                 # ["piece|line"]: pressed folds left free after placement (AC9_SIM_FOLD_FREE)
@@ -81,7 +79,7 @@ JACKET6_RING = ['PARTS1', 'PARTS19', 'PARTS4', 'PARTS14', 'PARTS9', 'PARTS17']
 
 # the keys only a test may set (the rest: the fabric, the spec overlay, the solver's compression). A user set
 # naming one of them is an error (check_sets), so what the add-on ships never runs a test switch
-TEST_KEYS = ('ring_pieces', 'no_stack', 'arm_legacy', 'arm_profile_pad_mm', 'prefold_torso', 'twin_swap', 'fold_free',
+TEST_KEYS = ('ring_pieces', 'no_stack', 'prefold_torso', 'twin_swap', 'fold_free',
              'fold_bake', 'stack_under', 'stack_depth_mm', 'layer', 'layer_free', 'layer_mode', 'layer_opts',
              'layer_all', 'ease_w_mm', 'cfg_override')
 
@@ -134,8 +132,6 @@ check_sets()
 _ENV = {
     'AC9_SIM_RING': ('ring_pieces', 'list'),
     'AC9_SIM_NO_STACK': ('no_stack', 'list'),
-    'AC9_SIM_ARM_LEGACY': ('arm_legacy', 'flag'),
-    'AC9_SIM_ARM_PROFILE_PAD': ('arm_profile_pad_mm', 'float'),
     'AC9_SIM_PREFOLD': ('prefold_torso', 'prefold'),
     'AC9_SIM_TWIN_SWAP': ('twin_swap', 'flag'),
     'AC9_SIM_FOLD_FREE': ('fold_free', 'list'),

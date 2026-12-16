@@ -23,7 +23,7 @@ FIELDS = (
      'placed': False, 'start': True, 'live': 'folded', 'param': 'fold_terminal'},
     {'key': 'line_turns', 'kind': 'line', 'name': "Turns", 'prop': 'ac9_iline_fold_side',
      'placed': True, 'start': False, 'live': 'no', 'param': None},
-    {'key': 'line_layers', 'kind': 'line', 'name': "Layers", 'prop': 'ac9_iline_fold_layers',
+    {'key': 'line_layers', 'kind': 'line', 'name': "Merge Fold", 'prop': 'ac9_iline_fold_layers',
      'placed': False, 'start': True, 'live': 'no', 'param': None},
     # seams (AC9 Seam)
     {'key': 'seam_angle', 'kind': 'seam', 'name': "Seam Fold", 'prop': 'ac9_seam_fold_angle',

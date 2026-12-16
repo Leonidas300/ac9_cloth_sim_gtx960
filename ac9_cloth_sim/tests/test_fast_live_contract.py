@@ -68,7 +68,7 @@ class FastLiveContractTests(unittest.TestCase):
         cases = [({'pieces': [{'name': 'Front', 'layer': 1}, {'name': 'Back', 'layer': 0}]}, {},
                   ['Layer (layer order, AC9 Piece)', 'Front', 'Set it to 0']),
                  ({'folds': [{'piece': 'Placket', 'line': 'I2', 'layers': 'B'}]}, {},
-                  ['fold Layers (AC9 Internal Line)', 'Placket I2', 'Set it to Both']),
+                  ['Merge Fold (AC9 Internal Line)', 'Placket I2', "Set it to Don't Merge"]),
                  ({}, {'layer_all': True}, ['layer order', 'layer_all']),
                  ({}, {'fold_bake': ['Back|I1']}, ['fold_bake', 'Back I1'])]
         for spec, settings, parts in cases:
@@ -115,7 +115,7 @@ class FastLiveContractTests(unittest.TestCase):
     def test_accurate_features_on_by_default(self):
         for name in OFF:
             os.environ.pop(name, None)
-        # the piece Layer and the fold Layers pass the preflight; layer orders from a preset and fold_bake still stop
+        # the piece Layer and Merge Fold pass the preflight; layer orders from a preset and fold_bake still stop
         F.preflight({'pieces': [{'name': 'Front', 'layer': 1}], 'folds': [{'piece': 'Placket', 'line': 'I2', 'layers': 'B'}]}, {})
         for settings in ({'layer_all': True}, {'fold_bake': ['Back|I1']}):
             with self.subTest(settings=settings), self.assertRaises(ValueError):

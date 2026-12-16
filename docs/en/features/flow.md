@@ -13,6 +13,7 @@ Create a garment from patterns and adjust its shape and appearance in Blender. S
 |---|---|
 | [Import](setup.md) or [draw](pattern.md) | Prepare flat pieces; imported patterns can also be edited |
 | [Add or check sewing](seams.md) | Decide which sections connect; check existing sewing rather than adding it again |
+| [Prepare the body and guides](body-and-guides.md) | To place pieces around a body, select the body and check the guide positions |
 | [Place in 3D 🎦](placement.md) | Prepare the starting location and shape, around a body or on a flat surface |
 | [Simulate](run.md) | Sew and dress the cloth, adjust while watching, then stop manually |
 
@@ -31,4 +32,4 @@ You do not need to learn every setting first. Try [Your First Garment](../first-
 
 Edit patterns or sewing, change the starting shape, or grab the current garment to refine it. Move between tasks as needed.
 
-Use [Measurements](measure.md), [Pairs and Symmetry](pairs.md), [Folds](fold-roles.md), [Fabric and Interlining](fabric.md), and [Visibility and States](pieces.md) when useful. For inspecting a placed or simulated shape, use [Diagnosis](diagnosis.md).
+Use [pins](pins.md) to hold part of the garment in place. Use [Measurements](measure.md), [Pairs and Symmetry](pairs.md), [Folds](fold-roles.md), [Fabric and Interlining](fabric.md), and [Visibility and States](pieces.md) when useful. For inspecting a placed or simulated shape, use [Diagnosis](diagnosis.md).

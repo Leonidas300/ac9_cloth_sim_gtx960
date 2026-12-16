@@ -173,8 +173,10 @@ def _changed(_scene, _depsgraph):
 def _pieces_now(context, spec, outlines):
     """_pieces, read again only when something changed: reading every piece's evaluated mesh took 14 ms a redraw on
     a T-shirt's placed pieces (2026-11-17), and the viewport redraws on every mouse move. Any depsgraph update, a
-    frame or the stored spec changing reads them again, and at least every RECHECK_S whatever (a change that reaches
-    no depsgraph). Kept per 3D view: what a view shows depends on the view (view_visibility)."""
+    frame, the stored spec or what this view shows (view_visibility: local view, hidden owners -- no depsgraph
+    update) changing reads them again. It was also read every RECHECK_S whatever: 27-29 ms each time on a 14-piece
+    dress (96k triangles), a hitch every half second while orbiting with Back Hatching on (on by default); the view's
+    pieces in the key (0.15 ms) cover what that caught. Kept per 3D view."""
     import time
     area = context.area.as_pointer() if context.area else 0
     from . import diagnosis
@@ -183,11 +185,11 @@ def _pieces_now(context, spec, outlines):
         got, skey = snapshot
         _pc[area] = (None, time.monotonic(), got, skey)
         return got, skey
-    key = (_tick['n'], context.scene.frame_current, PLV.store_key(), id(spec))
+    key = (_tick['n'], context.scene.frame_current, PLV.store_key(), id(spec),
+           VV.allows_world(context, spec), VV.world_names(context, spec))
     c = _pc.get(area)
     now = time.monotonic()
-    if (c is not None and c[0] == key and now - c[1] < RECHECK_S
-            and _changed in bpy.app.handlers.depsgraph_update_post):
+    if c is not None and c[0] == key and _changed in bpy.app.handlers.depsgraph_update_post:
         return c[2], c[3]
     got, skey = _pieces(context, spec, outlines)
     _pc[area] = (key, now, got, skey)
@@ -228,6 +230,11 @@ def _draw_view():
     from . import overlay
     mode = diagnosis.mode(props) if overlay.master_here(context, props) else 'NONE'
     stretch, probs, side = mode == 'STRETCH', mode == 'PROBLEMS', mode == 'SIDE'
+    if not side and overlay.shows(props, 'show_back_hatch', context):
+        # the pieces' back hatched (user 2026-12-11), not over Diagnosis' Face Side (it colors the back itself)
+        spec, outlines = store.get(context)
+        if spec and PV.layout_empty(context) is not None:
+            _draw_back_hatch(context, spec, outlines)
     if not (stretch or probs or side):
         return
     spec, outlines = store.get(context)
@@ -274,37 +281,122 @@ def _draw_stretch(context, spec, outlines):
     gpu.state.blend_set('NONE')
 
 
-_fb = {'key': None}         # the face side's lifted triangles: per shape and view
-
-
 def _draw_face_side(context, spec, outlines):
+    """The face seen in one color, the back in another, only on the nearest of the pieces (as Back Hatching)."""
+    _draw_sides(context, spec, outlines, (('BACK', FACE, FACE), ('FRONT', BACK, BACK)))   # counter-clockwise: face
+
+
+_hb = {'key': None}         # the back hatching's triangles: per shape (the view is the shader's)
+_hsh = {}
+HATCH_INK = (0.0, 0.0, 0.0, 0.42)       # black and white in turn: seen on any fabric color (user 2026-12-11)
+HATCH_PAPER = (1.0, 1.0, 1.0, 0.42)
+HATCH_PX = 5.0                          # each stripe's width, px at 1x (times the display's pixel size)
+
+
+_LIFT_VS = ('void main(){vec4 v=mv*vec4(position,1.0);'
+            'if(persp>0.5){v.xyz*=max(0.0,1.0-lift/max(length(v.xyz),1e-6));}else{v.z+=lift;}'
+            'gl_Position=proj*v;}')
+
+
+def _hatch_info(with_front):
+    info = gpu.types.GPUShaderCreateInfo()
+    info.push_constant('MAT4', 'mv')
+    info.push_constant('MAT4', 'proj')
+    info.push_constant('FLOAT', 'lift')
+    info.push_constant('FLOAT', 'persp')
+    info.vertex_in(0, 'VEC3', 'position')
+    info.fragment_out(0, 'VEC4', 'fragColor')
+    # lifted towards the eye by `lift` (m) as Face Side is (over the piece colors and the display thickness), in
+    # the shader: the triangles are made once per shape, not per view (Fable 2026-12-11 B-6)
+    info.vertex_source(_LIFT_VS)
+    if with_front:
+        info.push_constant('VEC4', 'ink')
+        info.push_constant('VEC4', 'paper')
+        info.push_constant('FLOAT', 'width')
+        info.sampler(0, 'FLOAT_2D', 'front')
+        # only the nearest of the pieces (all lifted the same, in `front`): see _draw_sides
+        info.fragment_source('void main(){'
+                             'if(gl_FragCoord.z>texelFetch(front,ivec2(gl_FragCoord.xy),0).r+1e-6)discard;'
+                             'float s=mod(gl_FragCoord.x+gl_FragCoord.y,2.0*width);'
+                             'fragColor=s<width?ink:paper;}')
+    else:
+        info.fragment_source('void main(){fragColor=vec4(0.0);}')
+    return info
+
+
+def _hatch_shader(with_front=True):
+    k = 'S' if with_front else 'D'
+    if k not in _hsh:
+        _hsh[k] = gpu.shader.create_from_info(_hatch_info(with_front))
+    return _hsh[k]
+
+
+def _near_depth(size):
+    """A depth target the size of the region, for the pieces' nearest faces (kept while the size holds)."""
+    if _hsh.get('size') != size:
+        tex = gpu.types.GPUTexture(size, format='DEPTH_COMPONENT32F')
+        _hsh.update(size=size, tex=tex, fb=gpu.types.GPUFrameBuffer(depth_slot=tex))
+    return _hsh['fb'], _hsh['tex']
+
+
+def _draw_back_hatch(context, spec, outlines):
+    """The back of the pieces in 3D, hatched black and white over the cloth: which side is out, whatever the fabric's
+    color (user 2026-12-11; Face Side's red read as an error, gray said nothing)."""
+    _draw_sides(context, spec, outlines, (('FRONT', HATCH_INK, HATCH_PAPER),))   # clockwise on screen: the back
+
+
+def _draw_sides(context, spec, outlines, passes):
+    """The pieces' triangles lifted towards the eye, drawn per (culling, ink, paper) -- stripes, one color when ink
+    is paper -- only where a triangle is the nearest of the pieces: all of them, lifted the same, are drawn first
+    into a depth target of their own. Lifted alone, a fold's far wall within the lift behind the near wall was drawn
+    over it (user 2026-12-12: Back Hatching on the folds' sides, moving with the camera)."""
     got, key = _pieces_now(context, spec, outlines)
     if not got:
         return
-    rv3d = context.region_data
-    k = (key, np.array(rv3d.view_matrix).tobytes(), rv3d.is_perspective)
-    if _fb['key'] != k:
+    if _hb['key'] != key:
         P = []
         for n, (_F, T, W, turned) in got.items():
             T = np.asarray(T, np.int64)
             if len(T):
                 P.append(np.asarray(W, float)[(T[:, [0, 2, 1]] if turned else T).ravel()])
-        if not P:
-            _fb.update(key=k, batch=False)
-            return
-        _fb.update(key=k, batch=None, P=np.ascontiguousarray(_lift(np.vstack(P), rv3d), np.float32))
-    if _fb.get('batch') is False:
+        sh = _hatch_shader()
+        _hb.update(key=key, batch=batch_for_shader(sh, 'TRIS', {'position': np.ascontiguousarray(np.vstack(P),
+                                                                                                np.float32)})
+                   if P else None)
+    if _hb['batch'] is None:
         return
-    su = gpu.shader.from_builtin('UNIFORM_COLOR')
-    if _fb.get('batch') is None:
-        _fb['batch'] = batch_for_shader(su, 'TRIS', {'pos': _fb['P']})
+    mv, proj = gpu.matrix.get_model_view_matrix(), gpu.matrix.get_projection_matrix()
+    lift = LIFT_MM * PV.MM
+    persp = 1.0 if context.region_data.is_perspective else 0.0
+    fb, tex = _near_depth((context.region.width, context.region.height))
+    with fb.bind():
+        fb.clear(depth=1.0)
+        gpu.state.depth_test_set('LESS_EQUAL')
+        gpu.state.depth_mask_set(True)
+        gpu.state.face_culling_set('NONE')
+        sd = _hatch_shader(False)
+        sd.bind()
+        sd.uniform_float('mv', mv)
+        sd.uniform_float('proj', proj)
+        sd.uniform_float('lift', lift)
+        sd.uniform_float('persp', persp)
+        _hb['batch'].draw(sd)
+    gpu.state.depth_mask_set(False)
+    sh = _hatch_shader()
     gpu.state.blend_set('ALPHA')
     gpu.state.depth_test_set('LESS_EQUAL')
-    su.bind()
-    for cull, color in (('BACK', FACE), ('FRONT', BACK)):     # counter-clockwise on screen: the face seen
+    sh.bind()
+    sh.uniform_float('mv', mv)
+    sh.uniform_float('proj', proj)
+    sh.uniform_float('width', HATCH_PX * bpy.context.preferences.system.pixel_size)
+    sh.uniform_float('lift', lift)
+    sh.uniform_float('persp', persp)
+    sh.uniform_sampler('front', tex)
+    for cull, ink, paper in passes:
         gpu.state.face_culling_set(cull)
-        su.uniform_float('color', color)
-        _fb['batch'].draw(su)
+        sh.uniform_float('ink', ink)
+        sh.uniform_float('paper', paper)
+        _hb['batch'].draw(sh)
     gpu.state.face_culling_set('NONE')
     gpu.state.depth_test_set('NONE')
     gpu.state.blend_set('NONE')
@@ -678,11 +770,14 @@ def _draw_px():
     area = context.area.as_pointer() if context.area else 0
     side = mode == 'SIDE' and bool((_pc.get(area) or (None, 0, {}))[2])
     from . import dress as D
+    from . import distribution as runtime, toolbar as TB
+    from .core import overlay_policy as OP
+    initial = runtime.initial_prepare_elapsed() if OP.preparation_notice_in(TB._work_view(context) or 'BOTH') else None
     prep = D.run_preparing()
-    if not (stretch or probs or prep or side):
+    if not (stretch or probs or prep or side or initial is not None):
         return
     spec, _o = store.get(context)
-    if not prep and (not spec or PV.layout_empty(context) is None):
+    if initial is None and not prep and (not spec or PV.layout_empty(context) is None):
         return
     if probs and spec and PV.layout_empty(context) is not None:
         _draw_spots(context, spec)
@@ -690,8 +785,13 @@ def _draw_px():
         _draw_stretch_spot(context, spec)
     lines = []                         # (text, rgb)
     # a run that has not made its first frame yet: said where the person looks (user 2026-11-13: "準備中が一切出なかった")
-    if prep:
-        lines.append((tx("Preparing the simulation ({0:.0f} s elapsed)", prep[0]), (0.55, 0.8, 1.0)))
+    if initial is not None:
+        lines.append((tx('Initial preparation ({0:.0f} s elapsed)', initial), OP.PREPARATION_NOTICE['color']))
+        lines.append((tx('Pattern creation and placement remain available.'), (0.85, 0.85, 0.85)))
+        if not spec or PV.layout_empty(context) is None:
+            stretch = probs = side = False
+    elif prep:
+        lines.append((tx("Preparing the simulation ({0:.0f} s elapsed)", prep[0]), OP.PREPARATION_NOTICE['color']))
         if D.run_kernels_built():
             # building the compute programs: once on a PC, and once after each update of the add-on
             lines.append((tx("First run on this PC: building the compute programs for its GPU."), (0.85, 0.85, 0.85)))
@@ -762,7 +862,7 @@ def _draw_stretch_spot(context, spec):
 
 
 def invalidate():
-    for c in (_d, _b, _fb):
+    for c in (_d, _b, _hb):
         c['key'] = None
     _d.pop('views', None)
     _pc.clear()

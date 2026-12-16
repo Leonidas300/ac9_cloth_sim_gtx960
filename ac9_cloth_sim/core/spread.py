@@ -194,6 +194,8 @@ def _spread_one(spec, name, line_id, amount, mode, hinge, side, keep=None):
 def spread(spec, name, line_id, amount, mode='hinge', hinge='start', side='auto', twins=True):
     """Apply the complete mirrored edit atomically; a later refusal changes nothing."""
     planned = copy.deepcopy(spec)
+    # a line from the center line to the outline and its mirror image: one cut from outline to outline
+    line_id = D.join_axis_halves(planned, name, line_id, twins=twins)
     out = _spread_mutating(planned, name, line_id, amount, mode, hinge, side, twins)
     spec.update(planned)
     return out
@@ -235,6 +237,12 @@ def _spread_mutating(spec, name, line_id, amount, mode='hinge', hinge='start', s
         selfm = (ms, {'start': 'end', 'end': 'start'}[hinge] if w == -1 else hinge,
                  side if side == 'auto' else ({'a': 'b', 'b': 'a'}[side] if w != -1 else side), c)
     sym_edit = ms == line_id and _on_center_line(pc0, line_id)
+    if mode == 'hinge' and ms == line_id and not sym_edit:
+        # a line across the center line is its own mirror image: one cut, so a flare turns the part below it about
+        # one end and the piece is no longer symmetric (+1028 mm2, one side only, on a test bag panel). Opening both
+        # sides alike would bend that part at the center line (user 2026-12-09: refuse and say what to do instead)
+        raise ValueError(rpt("A line across the center line cannot open as a flare on both sides alike: use gathers, "
+                             "or draw a line from the hem up on one side (its mirror opens with it)"))
     # a center line: the piece edited symmetrically about it, or a straight line the piece is a mirror image about
     # (user 2026-11-11: Symmetric Edit off, one half opened by the whole amount, the corners 31.6 mm off mirroring)
     on_axis = sym_edit or (side == 'auto' and _mirrors_about(pc0, line_id))

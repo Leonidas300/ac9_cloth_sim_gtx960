@@ -41,7 +41,7 @@ Use Symmetrize beside Symmetric Edit and choose the half to keep. The context me
 Under **AC9 Piece > Pair**, the blue **Linked** buttons for **Pattern Shape** and **3D Placement** can each be turned off. Unlinking keeps the current shapes, positions and orientations. Both Mirror Copy and pairs made from two existing pieces use these controls.
 
 - **Relink Pattern Shape:** select the reference piece and press Unlinked. The confirmation names the piece to keep and the partner whose outline will be replaced with its mirror. Piece IDs, seam references, internals and fabric settings are retained; incompatible retained data refuses the change.
-- **Relink 3D Placement:** select the reference piece and press Unlinked. It stays in place; its partner moves to the mirrored placement, including hand movement and rotation. Subsequent movement follows too. This does not mirror edits to a dressed result.
+- **Relink 3D Placement:** select the reference piece and press Unlinked. It stays in place; its partner moves to the mirrored placement, including manual changes to position and rotation. Subsequent movement follows too. This does not mirror edits to a dressed result.
 - **Unpair:** remove the remembered partner as well as both links, keeping the current patterns and positions. Turning both links off keeps the partner available for relinking.
 
 You can edit different pattern shapes while their placements remain linked. Changes support Undo.
@@ -65,11 +65,11 @@ Select a piece and open **AC9 Piece > Pair** in the Properties editor. Pattern S
 | Pattern Shape | Toggle Linked / Unlinked. Relinking keeps the selected pattern and confirms replacing its partner's outline |
 | Mirror Plane | Choose Left / Right or Front / Back, for example for matching bag panels |
 | Linked / Unlinked under 3D Placement | Separate placement while keeping the pattern's mirror relationship |
-| Mirror Placement | Copy one side's placement and hand move once while unlinked |
+| Mirror Placement | Copy one side's placement and manual position adjustments once while unlinked |
 | Swap Sides | Exchange placement sides. Hand movement and folds stay on the location side; the shape is rebuilt |
 | Copy to Pair | Copy one side's simulated shape when both sides have simulated results |
 
-If no pair exists, select two pieces and press **Pair**. Pattern Shape starts Unlinked and 3D Placement starts Linked. Mirror Copy starts with both Linked. **Unpair** works for either creation route. Use Mirror Placement to copy placement and hand movement once while placement stays Unlinked.
+If no pair exists, select two pieces and press **Pair**. Pattern Shape starts Unlinked and 3D Placement starts Linked. Mirror Copy starts with both Linked. **Unpair** works for either creation route. Use Mirror Placement to copy placement and manual position adjustments once while placement stays Unlinked.
 
 Switching a Mirror Copy pair to Front / Back also makes its partner an upside-down mirror in the pattern. A manually paired pattern is left unchanged and placement accounts for its orientation. Symmetric Edit within one piece is separate from pairing two pieces.
 

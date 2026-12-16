@@ -1,0 +1,70 @@
+name: 不具合 / Bug report
+description: 思ったとおりに動かない / Something does not work as expected
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        日本語でも英語でも書けます。You can write in Japanese or English.
+        先に [困ったとき](https://openfashion-labs.github.io/ac9_cloth_sim/ja/troubleshooting/) / [Troubleshooting](https://openfashion-labs.github.io/ac9_cloth_sim/troubleshooting/) に同じ症状が無いか見てください。
+        Please check the troubleshooting page for the same symptom first.
+  - type: textarea
+    id: what
+    attributes:
+      label: 何が起きたか / What happened
+      description: 画面に出たエラーの文もそのまま貼ってください。Paste any error message as it is.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 再現する操作 / Steps to reproduce
+      placeholder: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: どうなると思ったか / What you expected
+  - type: input
+    id: addon_version
+    attributes:
+      label: アドオンのバージョン / Add-on version
+      description: 編集 → プリファレンス → アドオン → AC9 Cloth Sim / Edit → Preferences → Add-ons → AC9 Cloth Sim
+      placeholder: "0.6.1"
+    validations:
+      required: true
+  - type: input
+    id: blender_version
+    attributes:
+      label: Blender のバージョン / Blender version
+      description: ヘルプ → Blender について / Help → About Blender
+      placeholder: "5.2.1"
+    validations:
+      required: true
+  - type: input
+    id: gpu
+    attributes:
+      label: GPU と OS / GPU and OS
+      placeholder: "NVIDIA GeForce RTX 4070, Windows 11"
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: ログ / Log
+      description: 「ログと保存データ」（Log and Saved Runs）の「ログ」から、再現したときの部分をコピーします。Copy the part from when it happened.
+      render: text
+  - type: textarea
+    id: screenshots
+    attributes:
+      label: 画面の画像 / Screenshots
+      description: どのピースに何が起きたか分かる画面。画像はドラッグで貼れます。A screen showing which piece did what; drag images here.
+  - type: markdown
+    attributes:
+      value: |
+        Issue は誰でも読めます。作品の画像や、フォルダのパス（お名前が入っていることがあります）を載せてよいか、送る前に見てください。
+        Issues are public. Before posting, check that you are fine sharing the images of your work and any folder paths (they may include your name).

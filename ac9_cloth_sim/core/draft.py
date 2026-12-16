@@ -1923,6 +1923,186 @@ def mirror_lines(spec, name, lid):
     return unique
 
 
+def axis_joint(pc, lid):
+    """(mirror line id, lid's end on the center line 0 / -1, the mirror line's end there 0 / -1) when open line lid
+    of a piece edited symmetrically and its mirror image are two lines meeting at one end on the center line (a
+    line drawn from the center line to the outline gets its mirror image as a second line), else None."""
+    if symmetric_edit(pc) is None:
+        return None
+    it = internal(pc, lid)
+    if it.get('closed') or it.get('kind') == 'baseline':
+        return None
+    ms, _ = self_mirror_line(pc, lid)
+    if ms is None or ms == lid:
+        return None
+    peer = internal(pc, ms)
+    if peer.get('closed') or peer.get('kind', 'line') != it.get('kind', 'line'):
+        return None
+    M = self_reflect(pc)
+    P, Q = np.asarray(it['pts'], float), np.asarray(peer['pts'], float)
+    on = [i for i in (0, -1) if np.linalg.norm(M(P[i])[0] - P[i]) < SELF_TOL]
+    if len(on) != 1:
+        return None                 # both ends on the line: the two would make a loop
+    i = on[0]
+    k = 0 if np.linalg.norm(Q[0] - P[i]) <= np.linalg.norm(Q[-1] - P[i]) else -1
+    if np.linalg.norm(Q[k] - P[i]) >= SELF_TOL:
+        return None
+    return ms, i, k
+
+
+def _rows_naming(node, name, lid):
+    """Dicts anywhere in node that name internal line lid of piece name ({'piece': name, 'line': lid})."""
+    if isinstance(node, dict):
+        if node.get('piece') == name and node.get('line') == lid:
+            yield node
+        for v in node.values():
+            yield from _rows_naming(v, name, lid)
+    elif isinstance(node, list):
+        for v in node:
+            yield from _rows_naming(v, name, lid)
+
+
+def join_axis_halves(spec, name, lid, twins=True):
+    """Make line lid and its mirror image one line through the center line when they meet there (axis_joint), on
+    the piece and on its twin: on screen a line from the center line to the outline of a piece edited symmetrically
+    ends at the outline on both sides, so Cut takes it as one line from outline to outline (user 2026-12-08; lines
+    drawn so before through_axis came in). lid keeps its id, direction and settings; the mirror line goes, with its
+    fold (lid's mirror image). Left as it is when anything else names the mirror line (a seam, elastic, a saved
+    setting) or the twin holds only one of the two; twins False: the piece only. Returns lid."""
+    joint = axis_joint(piece(spec, name), lid)
+    if joint is None:
+        return lid
+    ms = joint[0]
+    jobs = [(name, lid, ms)]
+    if twins:
+        try:
+            tl, tm = twin_line(spec, name, lid), twin_line(spec, name, ms)
+        except ValueError:
+            return lid
+        if tl and tm and tl[0] == tm[0] and tl[1] != tm[1]:
+            jobs.append((tl[0], tl[1], tm[1]))
+        elif tl or tm:
+            return lid
+    rest = {x: v for x, v in spec.items() if x not in ('pieces', 'folds')}
+    if any(next(_rows_naming(rest, n, b), None) is not None for n, _, b in jobs):
+        return lid
+    for n, a, b in jobs:
+        _join_lines(spec, n, a, b)
+    return lid
+
+
+def _join_lines(spec, name, lid, other):
+    """Open lines lid and other of piece name, meeting at one end, made one line (lid's id and direction)."""
+    from . import iline as IL
+    pc = piece(spec, name)
+    it, peer = internal(pc, lid), internal(pc, other)
+    P, Q = np.asarray(it['pts'], float), np.asarray(peer['pts'], float)
+    i, k = min(((a, b) for a in (0, -1) for b in (0, -1)), key=lambda ab: np.linalg.norm(P[ab[0]] - Q[ab[1]]))
+    joint = 0.5 * (P[i] + Q[k])
+
+    def spans(line, at_start, toward_joint):
+        if IL.editable(line):
+            parts = [np.asarray(p, float) for p in IL.span_points(line)]
+            ctrl = [None if c is None else np.asarray(c, float) for c in IL.shape(line)[1]]
+        else:
+            # a dense curve read from a pattern file stays one span of its own samples: set as spans point by point,
+            # each of its points became a vertex to drag (120 on a collar line, every span about 1.2 mm)
+            parts, ctrl = [np.asarray(line['pts'], float)], [None]
+        if at_start == toward_joint:         # runs the wrong way: turn it round
+            parts = [p[::-1] for p in parts[::-1]]
+            ctrl = [None if c is None else c[::-1] for c in ctrl[::-1]]
+        return parts, ctrl
+
+    if i == 0:      # lid starts at the joint: the other line runs in to it, then lid
+        pa, ca = spans(peer, k == 0, True)
+        pb, cb = spans(it, True, False)
+    else:           # lid ends at the joint: lid, then the other line out from it
+        pa, ca = spans(it, False, True)
+        pb, cb = spans(peer, k == 0, False)
+    pa[-1] = np.vstack([pa[-1][:-1], joint])
+    pb[0] = np.vstack([joint, pb[0][1:]])
+    IL.set_spans(it, pa + pb, ca + cb)
+    it.pop(SELF_MIRROR_KEY, None)
+    pc['internals'] = [x for x in pc['internals'] if x['id'] != other]
+    spec['folds'] = [f for f in spec.get('folds', []) if not (f.get('piece') == name and f.get('line') == other)]
+
+
+JOIN_TOL = 0.5      # mm: two lines' ends this close meet (a line drawn on from another's end lands on it, 0.0 apart)
+
+
+def join_lines(spec, name, lid, others):
+    """Make the open internal lines others of piece name one line with lid, each meeting the line made so far at one
+    end (a curve read from a pattern file in halves, or a line drawn on from another's end). lid, the active line,
+    keeps its id, direction and settings (its fold, Turns, Layers, elastic), as Join keeps the active object; the
+    others' folds and elastic go with them. Refused (ValueError) when a line is closed or a baseline, does not meet
+    the line made so far at one end, is named by anything but its fold and elastic (a seam sewn along it), or the
+    piece is edited symmetrically or in a pair (the other half would not follow). Returns lid."""
+    pc = piece(spec, name)
+    others = [o for o in dict.fromkeys(others) if o != lid]
+    if not others:
+        raise ValueError(rpt("pick two or more internal lines of one piece to join"))
+    try:
+        paired = any(twin_line(spec, name, x) is not None for x in [lid] + others)
+    except ValueError:
+        paired = True
+    if symmetric_edit(pc) is not None or paired:
+        raise ValueError(rpt("lines of a piece edited symmetrically or in a pair cannot be joined yet"))
+    for x in [lid] + others:
+        it = next((t for t in pc.get('internals', []) if t['id'] == x), None)
+        if it is None or it.get('closed') or it.get('kind') == 'baseline' or len(it.get('pts', ())) < 2:
+            raise ValueError(rpt("{0} is not an open internal line", x))
+    rest = {k: v for k, v in spec.items() if k not in ('pieces', 'folds', 'elastic')}
+    for o in others:
+        if next(_rows_naming(rest, name, o), None) is not None:
+            raise ValueError(rpt("{0} has a seam or a setting on it: remove it first", o))
+    left = list(others)
+    while left:
+        P = np.asarray(internal(pc, lid)['pts'], float)
+        hit = None
+        for o in left:
+            Q = np.asarray(internal(pc, o)['pts'], float)
+            d = [[float(np.linalg.norm(P[i] - Q[k])) for k in (0, -1)] for i in (0, -1)]
+            touching = [(i, k) for i in (0, 1) for k in (0, 1) if d[i][k] <= JOIN_TOL]
+            if len({i for i, _ in touching}) == 1 and len({k for _, k in touching}) == 1:
+                hit = o
+                break
+        if hit is None:
+            raise ValueError(rpt("{0} does not meet {1} at one end", left[0], lid))
+        _join_lines(spec, name, lid, hit)
+        left.remove(hit)
+    if spec.get('elastic'):
+        spec['elastic'] = [e for e in spec['elastic'] if not (e.get('piece') == name and (
+            e.get('line') in others or (e.get('side') or {}).get('line') in others))]
+        if not spec['elastic']:
+            spec.pop('elastic')
+    return lid
+
+
+def through_axis(pc, P):
+    """The points P of a line being drawn on piece pc, run on through the center line as their own mirror image when
+    the piece is edited symmetrically and one end of P (only) lies on the line (within CENTER_SNAP), the rest on one
+    side: the line is then one line from outline to outline, as the screen shows it, not two halves meeting on the
+    center line (user 2026-12-08: Cut refused a line drawn from the center line to the outline). Else P."""
+    P = np.asarray(P, float)
+    if symmetric_edit(pc) is None or len(P) < 2:
+        return P
+    c, u = self_axis(pc)
+    s = (P - c) @ np.array([u[1], -u[0]])
+    ends = [i for i in (0, len(P) - 1) if abs(s[i]) <= CENTER_SNAP]
+    if len(ends) != 1:
+        return P
+    i = ends[0]
+    rest = np.delete(s, i)
+    if not (np.all(rest > CENTER_SNAP) or np.all(rest < -CENTER_SNAP)):
+        return P
+    P = P.copy()
+    P[i] = c + float((P[i] - c) @ u) * u
+    M = self_reflect(pc)
+    if i == 0:
+        return np.vstack([M(P[1:])[::-1], P])
+    return np.vstack([P, M(P[:-1])[::-1]])
+
+
 def carry_fold(spec, name, lid, tls=None):
     """The spec with line lid's fold carried onto its mirror lines tls (mirror_lines by default): each mirror line's
     hand made so its side A is the image of lid's A (core/fold_hand.carry), and the fold copied with the same angle,
@@ -2783,6 +2963,9 @@ def delete_piece(spec, name):
     spec['seams'] = [sm for sm in spec.get('seams', []) if sm['id'] not in gone]
     _remove_seam_dependents(spec, gone)
     spec.get('placement', {}).pop(name, None)
+    for p in spec.get('placement', {}).values():           # pieces born on it: no longer (the name may come back)
+        if isinstance(p, dict) and (p.get('born') or {}).get('from') == name:
+            p.pop('born', None)
     spec['folds'] = [f for f in spec.get('folds', [])
                      if f.get('piece') != name and f.get('turn') != name and f.get('seam') not in gone]
     if 'closures' in spec:

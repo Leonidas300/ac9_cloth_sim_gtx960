@@ -25,6 +25,7 @@ class MoveHistory(unittest.TestCase):
         DR.add_polygon(sp,[[0,0],[40,0],[0,40]],name='A')
         DR.add_polygon(sp,[[100,0],[140,0],[100,40]],name='B')
         self.assertEqual(DR.problems(sp,['A','B']),[])
+        sp['placement']={n:{'guide':S.FLAT,'flat':{'o':[0,0,100],'R':np.eye(3).tolist()},'anchor':[0,0]} for n in 'AB'}
         ST.new_text(ctx,sp['name']);ST.write(ctx,sp,keep=True)
         PV.rebuild(ctx,*ST.get(ctx),switch_document=True)
         flat=np.array([[0,0],[40,0],[0,40],[100,0],[140,0],[100,40]],float)

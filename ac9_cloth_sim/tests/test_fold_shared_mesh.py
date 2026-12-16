@@ -242,8 +242,9 @@ class SharedFold(unittest.TestCase):
         np.testing.assert_array_equal(PV._attr_values(self.mesh.attributes[PV.FLAT_ATTR]), original_flat)
         # A separate write target whose raw material points still match the input.
         wanted = np.c_[self.V, np.full(4, 25.)]
-        self.assertIsNone(PS.write_shape(self.obs[1], self.V, self.T, wanted))
-        np.testing.assert_allclose(self.co()[1], wanted, atol=1e-5)
+        self.assertIsNone(PS.write_shape(self.obs[1], self.V, self.T, wanted, spec=self.sp))
+        # the shape where it was written in the world; its origin is put back on it, so the local values move
+        np.testing.assert_allclose(PV._world_co(self.obs[1]) * 1000, wanted, atol=1e-5)
         np.testing.assert_array_equal(self.co()[2], before[2])
 
 

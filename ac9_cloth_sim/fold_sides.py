@@ -98,9 +98,11 @@ def compute(context, spec, piece, line):
     js = job_spec(context, spec)
     pc = S.piece_index(js).get(piece, {})
     il = next((l for l in pc.get('internals', []) if str(l.get('id')) == str(line)), None)
-    L = np.asarray((il or {}).get('pts', ()), float)
+    # the fold lines running on from it are one fold (place_fold.chain): their points in the key too
+    L = PF.chain_path(js, piece, PF.chain(js, piece, line)) if il is not None else np.zeros((0, 2))
     from .core import fold_hand as FH
-    bkey = (D._build_key(js, props.mesh_size), piece, str(line), L.round(4).tobytes(), FH.hand(il))
+    bkey = (D._build_key(js, props.mesh_size), piece, str(line), L.round(4).tobytes(), FH.hand(il),
+            tuple(PF.chain(js, piece, line)))
     old = _data.get((piece, line))
     if old is not None and old.get('bkey') == bkey:
         return old
@@ -110,12 +112,8 @@ def compute(context, spec, piece, line):
         if pm is None or len(L) < 2:
             return out
         pat, names, i, T = pm
-        fid = D._fold_fid(pat, piece, str(line))
-        if fid is None:
-            return out
         V = np.asarray(pat[f"V{i}"], float)
-        from .core import fold_hand as FH
-        ab = PF.split_ab(pat, i, fid, T, L, FH.hand(il))
+        ab, L = PF.line_split(js, pat, i, piece, str(line), T)
         if ab is None:
             return out
         roll, sides, a, _ = ab

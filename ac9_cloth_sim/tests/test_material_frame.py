@@ -34,6 +34,23 @@ def fixture():
 
 
 class MaterialFrames(unittest.TestCase):
+    def test_a_piece_not_moved_is_kept_and_a_moved_one_mapped(self):
+        # normalized_target no longer maps a piece by the identity (2026-12-10): the result must stay the same
+        from importlib import import_module
+        mf = import_module(PACKAGE + '.core.material_frame')
+        old, pat, *_ = fixture()
+        D.add_polygon(old, [(50, 0), (80, 0), (80, 20), (50, 20)], name='B')
+        old = S.loads(S.dumps(old))
+        new = S.loads(S.dumps(old))
+        D.move_piece(new, 'B', shift=(20.0, 0.0))
+        target, pat2, maps = mf.normalized_target(old, new, pat)
+        self.assertEqual(sorted(maps), ['A', 'B'])
+        self.assertEqual(D.piece(target, 'A')['edges'], D.piece(new, 'A')['edges'])
+        self.assertIsNot(D.piece(target, 'A'), D.piece(new, 'A'))        # still a copy, not the caller's piece
+        np.testing.assert_allclose(mf.map_points(D.piece(target, 'B')['edges'][0]['pts'], None),
+                                   D.piece(old, 'B')['edges'][0]['pts'], atol=1e-9)
+        np.testing.assert_array_equal(pat2['V0'], pat['V0'])
+
     def test_cut_ownership_uses_the_nearest_published_region_after_reopen(self):
         from importlib import import_module
         mf = import_module(PACKAGE + '.core.material_frame')

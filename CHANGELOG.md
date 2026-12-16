@@ -9,13 +9,97 @@ The version number is the one in `blender_manifest.toml`; each release is tagged
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-16
+
+Alpha release. Features and workflows are still in development.
+
+Placement guides gain cylinders and boxes that you can make and edit yourself. Buttons are reorganized: actions on what is selected are in the right-click menu and the Tool tab. Pins hold part of a garment in place.
+
+### Simulation
+
+- **Pins**: paint part of a piece to hold it in place.
+  - Paint with Paint in 3D or Paint on Pattern, then press Finish Painting.
+  - Pins are listed one by one in Lists > Pins. New adds one; the checkbox on a row chooses Use Pin or rest.
+  - While Simulate runs, a painted pin can be dragged, or moved and turned with its handles, and the garment follows. G moves the selected pin and R turns it (X / Y / Z keep an axis). Right click or Esc while moving puts it back, and the simulation goes on.
+  - Pins can also be rested and used again while Simulate runs. A pin used again draws the cloth back from where it hangs to its place.
+- **Arms are no longer taken out of collision**: when no piece was placed on an arm guide, the arm's faces were removed from collision, so the body of a sleeveless garment could pass through the arms. Arms now always collide.
+- **Leg pieces are no longer stopped at the center line**: placement stopped leg pieces short of the left-right center line. The simulation now starts from the shape as placed.
+- **Merge Fold on folds**: no longer an experimental feature; it is always shown under Turns for a line with a fold angle. It simulates one side and has the other follow it, for folded and sewn plackets or vent facings. It was called Layers, the same name as a piece's Layer, and is now Merge Fold, with Don't Merge, Merge into A and Merge into B. Saved settings and results do not change.
+- **Freeze while sewing**: only pieces that come untouched from the previous result are held. Pieces placed again (such as plackets) could stay stuck instead of moving to their seams.
+
+### UI/UX
+
+- **Buttons moved**: tool buttons in the sidebar moved to where they are used.
+  - Actions on the selected pieces (Return to Unplaced, Back to Adjusted Shape, Part to Seam, Move Outside and others) are in both the right-click menu and the Tool tab.
+  - With nothing selected, the actions for the whole garment are in the Tool tab's garment section.
+  - 3D Placement is in the 3D view's toolbar. The sidebar's 3D Placement panel is gone.
+- **Gray buttons say why**: 46 buttons that cannot be pressed show the reason when you hover over them. When several steps are missing (no pattern, no body), the first one is shown.
+- **Where messages show**: warnings from a finished action show at the upper left in orange. Messages about work that stops or is lost show in red at the top center, in two lines. Reasons for a refused action also show by the cursor.
+- **The same keys in every tool**: X / Del deletes, Shift+D duplicates, F2 renames. On a piece, Blender's object copy keys are stopped.
+- **When the pattern objects do not match**: every AC9 tool's header says so first, with how to put it right.
+- **Work Screen is made anew on every press**: if the pattern view has been turned, pressing it puts it back.
+- **Outlines in the pattern view**: every piece's outline is drawn thin and dark, whatever tool is in use.
+- **Back Hatching**: where the back of a piece faces you in 3D, it is hatched black and white (an overlay, on by default). Only the nearest piece is hatched, not the sides of folds.
+- **Links to the docs**: the ? button on each panel's header opens that panel's page. The add-on preferences have AC9 Cloth Sim Docs and a button that opens the folder of notes for AI assistants.
+- **Japanese**: the whole Japanese interface text was reviewed and its terms made consistent.
+
+### 3D Placement
+
+- **Cylinder and box guides**: New Guide makes a cylinder at the 3D cursor, and Guide Shape turns it into a Cylinder or a Box. Add from 2 Points makes a guide from two clicks on the body.
+- **Edit Guides**: click a guide to pick it, X / Del removes it, Shift+D copies it. Another AC9 action ends the edit first. While you edit, the start of the 3D view's tool settings says so in red, with a Done button.
+- **Rebuild Auto Guides**: automatic guides are measured from the body once. Removing one removes its left-right partner too. Use this button to make them again.
+- **Place by click**: the selected pieces are held, and a click anywhere places them there and lets go. Before you press, the outline, fill and snap mark show where they would go.
+- **Dragging on a cylinder**: a drag on a cylinder guide follows the mouse along and across the guide on screen.
+- **Inside and Flip Over**: pieces can be placed inside a guide or flipped over. On a box guide, Flip Over goes through to the opposite face.
+- **Selection after placing**: placing deselects the pieces, and Esc deselects in one press.
+- **Part to Seam**: after moving to the seam, the whole piece is moved 8 mm outward with its shape kept.
+- **Move Outside and copies**: the shape is moved 8 mm outward as it is, and nothing is refused. A piece copied over a placed or dressed piece is moved outside it the same way.
+- **Copied pieces show in 3D**: a piece made with Clone as Pattern, Duplicate or Mirror Copy shows in 3D 1 mm outside its original. Before, it was not shown in 3D and the next simulation put it on the guide's cylinder. It does not move with its original.
+
+### Pattern Editing
+
+- **Join Lines**: makes internal lines that meet end to end into one line (also in the Tool tab).
+- **Connected fold lines**: fold lines that run on end to end at one angle are one fold.
+- **Delete several points**: Edit Pieces deletes the selected points together. X on an internal line's end removes that point; Delete Whole Line in the right-click menu removes the whole line.
+- **Dense lines**: an imported line with many points is picked and drawn as one line.
+- **Refused edits shown in red**: when a dialog such as Extend refuses, the shape it would make is drawn in red with dots where it goes wrong, and the reason is shown.
+- **Lines from the center line to the outline**: in symmetric editing, such a line now cuts the piece (it was refused). Spread with a flare across the center line is refused with what to do instead.
+
+### Setup
+
+- **Initial preparation after installing the physics engine**: the compute programs are prepared once, after the physics engine is checked. You can keep making patterns and placing pieces meanwhile; a blue line shows the elapsed time. Simulate is disabled until it finishes.
+
+### Performance
+
+- **Shorter initial preparation**: compute programs are built two at a time. On our standard test garment, preparation went from 76–87 s one by one to 68 s. After it, what is left to build on Simulate went from about 50 s to about 3–5 s.
+- **Copying a piece that wraps the body**: placing the copy takes 7.0 s, was 9.2 s. Copying a big piece no longer stalls.
+
+### Bug Fixes
+
+- **After Return to Unplaced, placing one piece** brought the unplaced pieces back in the shape of the previous result. With nothing selected, Return to Unplaced now asks and then returns all pieces.
+- The gizmo (origin) of a piece whose shape changed showed away from the piece (after Clone as Pattern, Part to Seam and others).
+- A piece with a sewn internal line over the tip of a slit in the outline could not be meshed.
+- Hiding pieces changed the active vertex group.
+- The following side of a pair, made again by Refresh, lost its placement.
+- In 3D Placement, the first outline right after picking stopped the screen, and the outline under the mouse showed and went.
+
+### Docs
+
+- **A Body and guides page**: preparing your own avatar, the automatic guides and editing them, and cylinder and box guides. The section on your own avatar was contributed from outside the project (thank you, @Subhadip-Paul2006) ([#37](https://github.com/openfashion-labs/ac9_cloth_sim/pull/37)).
+- **Blender 5.2.3 or later is recommended**: in 5.2.0–5.2.2, Update All in Extensions can remove the physics engine's files (0.6.1 restores them; Blender fixed this in 5.2.3).
+- **A page on pins**: painting them, managing them in the list, and moving them while Simulate runs.
+- Every page reviewed in Japanese and English, and seven operation GIFs added (3D placement, seams, measurements, body and guides, pattern, pins).
+- **CONTRIBUTING.md**: reporting bugs, pull requests and the license of contributions.
+- The manual is now called the docs. Bugs, requests and questions go to GitHub Issues; email is for other inquiries.
+- The docs site now counts page views with Cloudflare Web Analytics. It sets no cookies and does not track individual visitors.
+
 ## [0.6.1] - 2026-12-08
 
 Alpha release. Features and workflows are still in development.
 
 Bug fixes, including three fixes contributed from outside the project (thank you, @sacred0).
 
-### Fixed
+### Bug Fixes
 
 - **Simulate failed when the Windows user name or folder has non-ASCII characters** (Japanese, é and others): preparing the GPU stopped with `CUDA kernel build failed with error code 6`. The folders handed to the GPU compiler are now ones it can open, and nothing has to be renamed or moved ([#27](https://github.com/openfashion-labs/ac9_cloth_sim/issues/27)).
 - **Bodies split along their UV seams**: automatic measurement and the sleeve guides read such a body as many separate parts, so measurements and the arm guides came out wrong. The body is now read as one piece where the parts meet, and the results match an unsplit body ([#28](https://github.com/openfashion-labs/ac9_cloth_sim/issues/28)).

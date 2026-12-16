@@ -174,6 +174,8 @@ import json
 
 import numpy as np
 
+from . import guide_kind as GK
+
 SPEC_VERSION = 1
 
 
@@ -567,8 +569,8 @@ def check(spec):
     return out
 
 
-MIRROR_GUIDE = {'arm_L': 'arm_R', 'arm_R': 'arm_L', 'leg_L': 'leg_R', 'leg_R': 'leg_L'}
 UNPLACE_NAME = 'Return to Unplaced'
+WHOLE_LINE_NAME = 'Delete Whole Line'      # Edit Pieces' right-click on an internal line, and the hints to it
 
 
 def twins(spec, any_state=False, *, include_unlinked=False):
@@ -734,8 +736,18 @@ def mirror_center(spec, plane='x', name=None):
             c = garment_center(spec)
             if c is not None:
                 return c[axis_of(plane)]
+    return body_center(spec, axis_of(plane))
+
+
+def body_center(spec, axis):
+    """World mm of the body's center along x (0) or y (1): kept on the garment when its guides were found
+    (spec['body']['center'], user 2026-12-11: the torso guide may be removed or moved), else the torso guide's axis
+    (garments before it), else 0."""
+    c = (spec.get('body') or {}).get('center')
+    if c is not None and len(c) > axis:
+        return float(c[axis])
     t = spec.get('guides', {}).get('torso')
-    return float(t['o'][axis_of(plane)]) if t else 0.0
+    return float(t['o'][axis]) if t else 0.0
 
 
 def _pair_flat(spec, name):
@@ -821,9 +833,23 @@ def mirror_twins(spec, sources=None):
         # Both creation routes follow the complete placement, including the hand pose.
         pl[b] = mirrored_placement(pl[a], outline(a), outline(b),
                                    pose='mirror',
-                                   cx=mirror_center(spec, outline(a).plane, a))
+                                   cx=mirror_center(spec, outline(a).plane, a), guides=spec.get('guides'))
         rep.append(f"  twin {b} <- mirror of {a}")
     return pl, rep
+
+
+def placed_after_twins(spec):
+    """The pieces that have a 3D placement once each pair's twin follows its placed piece: the names mirror_twins
+    gives a placement, without computing the mirrored placements. A piece outside it is left out of a simulation
+    (core/prepare_plan.resolve) and is not drawn from a result either (display_state.plan): "unplaced" is this one
+    record, not a hiding mark on the dressed garment (a piece put back to unplaced came back in its result shape
+    when another piece was placed, 2026-12-08)."""
+    pl = set(spec.get('placement', {}))
+    out = set(pl)
+    for a, b in placement_pairs(spec):
+        if a in pl or b in pl:
+            out.update((a, b))
+    return out
 
 
 SIDE_KEYS = ('guide', 'theta', 'h', 'outside', 'flat')     # where a piece is placed (swap_sides exchanges these)
@@ -878,9 +904,8 @@ def is_flat(p):
 
 
 def center_x(spec):
-    """The x of the mirror plane of a pair: the torso guide's axis, else 0."""
-    t = spec.get('guides', {}).get('torso')
-    return float(t['o'][0]) if t else 0.0
+    """The x of the mirror plane of a pair: the body's center (body_center), else 0."""
+    return body_center(spec, 0)
 
 
 def mirror_flat(flat, cx=0.0, plane='x', layout=None):
@@ -896,6 +921,15 @@ def mirror_flat(flat, cx=0.0, plane='x', layout=None):
     return {'o': [round(v, 3) for v in o], 'R': [[round(float(v), 6) + 0.0 for v in r] for r in R]}
 
 
+INSIDE_GAP = 6.0    # mm: a piece placed inside a guide (a lining) lies this far in from its wall
+
+
+def inside(pl):
+    """True for a piece wrapped on the inside of its guide, its face in (3D Placement's Inside, Flip Over; user
+    2026-12-11: a jacket's lining)."""
+    return bool((pl or {}).get('inside')) and not is_flat(pl)
+
+
 def spun(pl, P):
     """Layout points P (mm) of a placed piece as its placement lays them: turned back about the anchor by the turn the
     piece got in the layout after it was placed (pl['spin'] degrees, core/draft.transform_piece), so turning a piece
@@ -903,19 +937,26 @@ def spun(pl, P):
     placement without 'spin' (files before it): as before."""
     P = np.asarray(P, float)
     deg = float((pl or {}).get('spin', 0.0) or 0.0)
-    if abs(deg) < 1e-9 or 'anchor' not in (pl or {}):
+    if 'anchor' not in (pl or {}):
         return P
-    a = np.radians(-deg)
-    R = np.array([[np.cos(a), -np.sin(a)], [np.sin(a), np.cos(a)]])
     c = np.asarray(pl['anchor'], float)
-    return (P.reshape(-1, 2) - c) @ R.T + c
+    if abs(deg) >= 1e-9:
+        a = np.radians(-deg)
+        R = np.array([[np.cos(a), -np.sin(a)], [np.sin(a), np.cos(a)]])
+        P = (P.reshape(-1, 2) - c) @ R.T + c
+    if inside(pl):
+        # wrapped on the inside, its face in: the layout mirrored left / right about the anchor, then wrapped as any
+        # (the triangles keep their corners, so their face turns in, and seen from inside the piece reads as drawn)
+        P = P.reshape(-1, 2).copy()
+        P[:, 0] = 2.0 * c[0] - P[:, 0]
+    return P
 
 
-def mirrored_placement(pa, ol_a, ol_b, pose='mirror', cx=0.0):
+def mirrored_placement(pa, ol_a, ol_b, pose='mirror', cx=0.0, guides=None):
     """Piece b's placement as the mirror image of piece a's (pa), in the pair's plane (ol_a.plane; cx: where the plane
     is along its axis, mirror_center): left / right the mirrored guide, angle 180 - theta, the anchor mirrored in the
     piece; a flat one's frame mirrored in the plane. pose: 'mirror' = a's hand move mirrored, else b's
-    own (None: none)."""
+    own (None: none). guides: the garment's (a guide a person added names its partner, core/guide_kind.partner_name)."""
     plane = ol_a.plane
     ca = 0.5 * (ol_a.B.min(0) + ol_a.B.max(0))
     cb = 0.5 * (ol_b.B.min(0) + ol_b.B.max(0))
@@ -928,9 +969,10 @@ def mirrored_placement(pa, ol_a, ol_b, pose='mirror', cx=0.0):
         # have R0 = -x, so the y mirror is theta -> -theta; an arm's frame is near enough, not exact: assumed)
         out = dict(pa, theta=-float(pa['theta']), anchor=(cb + d).tolist())
     else:
-        out = dict(pa, guide=MIRROR_GUIDE.get(pa['guide'], pa['guide']), theta=180.0 - float(pa['theta']),
+        out = dict(pa, guide=GK.partner_name(pa['guide'], guides), theta=180.0 - float(pa['theta']),
                    anchor=(cb + d).tolist())
     out.pop('pose', None)
+    out.pop('born', None)          # where a piece was born (core/born.py) is its own, not its twin's
     if axis_of(ol_a.layout) == 0 and out.get('ends') in ('left', 'right'):
         # drawn mirrored left / right: the same end of the garment is the other end of b's pattern (Ends, closure.py)
         out['ends'] = 'right' if out['ends'] == 'left' else 'left'

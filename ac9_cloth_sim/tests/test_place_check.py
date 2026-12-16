@@ -113,9 +113,11 @@ class PlaceCheck(unittest.TestCase):
         for en in (PCK.NAME, PCK.HEADING):
             self.assertIn(en, table)
 
-    def test_panel_has_no_how_to_lines(self):
+    def test_placed_state_has_no_how_to_lines(self):
+        # the sidebar's 3D Placement panel went 2026-12-15: its one state line is AC9 Garment's (ui.draw_placed_state)
         tree = ast.parse((ROOT / 'ui.py').read_text(encoding='utf-8'))
-        cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'AC9_PT_SimPlacement')
+        self.assertFalse([n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'AC9_PT_SimPlacement'])
+        cls = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'draw_placed_state')
         calls = [n.func.id for n in ast.walk(cls) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)]
         self.assertNotIn('draw_hint', calls)
         self.assertNotIn('show_hints', calls)

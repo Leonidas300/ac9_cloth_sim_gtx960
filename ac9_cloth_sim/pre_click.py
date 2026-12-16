@@ -23,10 +23,12 @@ from . import store
 from . import selection as SEL
 from . import view_visibility as VV
 
-_m = {'area': None, 'tool': None, 'dots': [], 'lines': []}       # dots: (world m, rgba); lines: (segments, rgba)
+_m = {'area': None, 'tool': None, 'dots': [], 'lines': [], 'tris': []}   # dots: (world m, rgba); lines: (segments,
+# rgba); tris: (triangles' points, rgba)
 _cache = {}                        # (what, store key, kinds): built once per pattern version
 _handles = []
 WHITE, RED, YELLOW = (1.0, 1.0, 1.0, 1.0), (1.0, 0.3, 0.3, 1.0), (1.0, 0.85, 0.2, 0.9)
+FACE_FILL = (1.0, 0.85, 0.2, 0.18)             # Place: the guide's face a piece would be laid on
 
 
 def _key():
@@ -42,19 +44,26 @@ def _cached(what, build):
     return _cache[k]
 
 
-def _set(context, dots=(), lines=()):
+def _set(context, dots=(), lines=(), tris=(), band=None):
     from . import toolbar as TB
-    new = (list(dots), list(lines))
-    old = (_m['dots'], _m['lines'])
+    new = (list(dots), list(lines), list(tris), band)
+    old = (_m['dots'], _m['lines'], _m.get('tris'), _m.get('band'))
+    here = context.area.as_pointer() if context.area else None
+    if _m['area'] is not None and _m['area'] != here and context.screen is not None:
+        for a in context.screen.areas:          # left for another view: the old one drawn again, without it
+            if a.as_pointer() == _m['area']:
+                a.tag_redraw()
     _m.update(area=context.area.as_pointer() if context.area else None, tool=TB.active_tool(context),
-              dots=new[0], lines=new[1])
-    if (bool(old[0]) or bool(old[1]) or bool(new[0]) or bool(new[1])) and context.area:
+              dots=new[0], lines=new[1], tris=new[2], band=band)
+    if (any(bool(x) for x in old) or any(bool(x) for x in new)) and context.area:
         context.area.tag_redraw()
 
 
 def clear(context=None):
-    had = bool(_m['dots'] or _m['lines'])
-    _m.update(dots=[], lines=[])
+    from . import place_preview as PP
+    PP.clear(context)
+    had = bool(_m['dots'] or _m['lines'] or _m.get('tris') or _m.get('band'))
+    _m.update(dots=[], lines=[], tris=[], band=None)
     if had and context is not None and context.area:
         context.area.tag_redraw()
 
@@ -132,32 +141,33 @@ def tape_point(context, event, kind):
 
 
 def place_guide(context, event):
-    """Place: the guide a press would put the picked pieces on. True when pieces are picked."""
+    """Place: where a hold here would put the picked pieces -- the face or side they go on, the snap mark and their
+    outlines (place_preview, user 2026-12-11: in place of the guide alone in yellow). True when pieces are picked."""
+    from . import place_preview as PP
+    _set(context)
+    return PP.hover(context, event)
+
+
+def _band(ctx, g, inside):
+    """A cylinder's wall on the side the pieces go, seen from this view now (world m triangles)."""
     from . import overlay
-    from . import toolbar as TB
-    from .core import body_axes as BA
-    from bpy_extras.view3d_utils import region_2d_to_origin_3d, region_2d_to_vector_3d
-    spec = store.get(context)[0]
-    to_place = SEL.any_pieces(context)
-    guides = TB.placement_guides(context, spec)
-    if not guides or context.region_data is None:
-        _set(context)
-        return to_place
-    xy = (event.mouse_region_x, event.mouse_region_y)
-    o = np.array(region_2d_to_origin_3d(context.region, context.region_data, xy)) * 1000.0
-    d = np.array(region_2d_to_vector_3d(context.region, context.region_data, xy))
-    h = BA.ray_hit(guides, o, d)
-    if h is None or not to_place:
-        _set(context)
-        return to_place
-    segs = _cached(('guide', h[0]), lambda: [tuple(p) for p in overlay.guide_lines(guides[h[0]])])
-    _set(context, lines=[(segs, YELLOW)])
-    return to_place
+    from .core import guide_shape as GS
+    ev = overlay.view_eye(ctx)
+    if ev is None:
+        return []
+    rng = GS.visible_range(g, np.asarray(ev[0], float) * (1000.0 if ev[1] else 1.0), ev[1])
+    return [tuple(p * 0.001) for p in GS.wall_tris(g, GS.angle_spans(rng, inside))]
 
 
 def _draw():
     ctx = bpy.context
-    if not (_m['dots'] or _m['lines']) or ctx.area is None or ctx.area.as_pointer() != _m['area']:
+    from . import place_preview as PP
+    if PP._p['probe'] is not None and ctx.area is not None:
+        from . import toolbar as TB
+        if TB.active_tool(ctx) == _m['tool']:
+            PP.draw(ctx)
+    if (not (_m['dots'] or _m['lines'] or _m.get('tris') or _m.get('band')) or ctx.area is None
+            or ctx.area.as_pointer() != _m['area']):
         return
     from . import toolbar as TB
     if TB.active_tool(ctx) != _m['tool']:
@@ -167,6 +177,17 @@ def _draw():
     try:
         gpu.state.blend_set('ALPHA')
         gpu.state.depth_test_set('NONE')
+        tris = list(_m.get('tris') or ())
+        if _m.get('band'):
+            tris.append((_band(ctx, *_m['band']), FACE_FILL))
+        if tris:
+            st = gpu.shader.from_builtin('UNIFORM_COLOR')
+            st.bind()
+            for tri, c in tris:
+                if not tri:
+                    continue
+                st.uniform_float('color', c)
+                batch_for_shader(st, 'TRIS', {'pos': tri}).draw(st)
         if _m['lines']:
             sh = gpu.shader.from_builtin('POLYLINE_UNIFORM_COLOR')
             sh.bind()
@@ -200,4 +221,4 @@ def unregister():
             pass
     _handles.clear()
     _cache.clear()
-    _m.update(dots=[], lines=[])
+    _m.update(dots=[], lines=[], tris=[])

@@ -87,6 +87,66 @@ class ToolEditing(unittest.TestCase):
         with patch.object(DT,'tool_mode',return_value='EDIT'):
             self.assertEqual(len(DT._sel_dims(bpy.context,self.sp)[0]),1)
 
+    def test_dense_imported_line_picked_whole_is_drawn_in_edit(self):
+        # a curve read from a pattern file: many points, no vertices of its own, picked whole in Edit Pieces
+        from unittest.mock import MagicMock
+        from types import SimpleNamespace
+        t=np.linspace(0.,1.,40)
+        self.pc['internals'].append({'id':'DZ','kind':'internal','hole':False,
+                                     'pts':[[20.+160.*u,150.+10.*np.sin(3.*u)] for u in t]})
+        ST.text(bpy.context).clear();ST.text(bpy.context).write(S.dumps(self.sp));ST.invalidate()
+        sp=ST.get(bpy.context)[0]
+        self.assertFalse(IL.editable(D.internal(D.piece(sp,'P'),'DZ')))
+        class Ctx:
+            region=SimpleNamespace(width=100,height=100)
+            def __getattr__(s,n):return getattr(bpy.context,n)
+        def drawn(mode):
+            with patch.object(DT,'tool_mode',return_value=mode), \
+                 patch.object(DT.VV,'pattern_names',return_value={'P'}), \
+                 patch.object(DT,'gpu',MagicMock()), \
+                 patch.object(DT,'batch_for_shader',return_value=MagicMock()) as batch:
+                DT._draw_isel(Ctx())
+                return batch.call_args_list
+        DT.select_internal(bpy.context,'P','DZ')
+        with patch.object(DT,'tool_mode',return_value='EDIT'):
+            self.assertEqual(DT.picked_lines(sp),[])          # what the edit commands read is unchanged
+        calls=drawn('EDIT')
+        self.assertEqual(len(calls),1)
+        self.assertEqual(len(calls[0][0][2]['pos']),len(drawn('TRANSFORM')[0][0][2]['pos']))   # the whole line
+        # an editable line picked whole is still not drawn in Edit Pieces (its spans are what it picks there)
+        DT.select_internal(bpy.context,'P',self.lid)
+        self.assertEqual(drawn('EDIT'),[])
+        self.assertEqual(DT.whole_lines_in_edit(sp),[])
+
+    def test_join_lines_keeps_the_active_line(self):
+        # a curve read in halves: a dense half with no vertices of its own, and a hand-drawn half from its end
+        t=np.linspace(0.,1.,40)
+        dense=[[100.+80.*u,150.+8.*np.sin(3.*u)] for u in t]
+        self.pc['internals'].append({'id':'DZ','kind':'internal','hole':False,'pts':dense})
+        drawn=D.add_internal(self.sp,'P',[dense[0],[60.,160.],[10.,150.]],mirror=False)
+        self.sp['folds']=[dict(piece='P',line='DZ',deg=-160.,side='NONE'),dict(piece='P',line=drawn,deg=-160.,side='A')]
+        self.sp['elastic']=[dict(piece='P',line='DZ',ratio=0.95)]
+        for active,other in ((drawn,'DZ'),('DZ',drawn)):
+            sp=copy.deepcopy(self.sp)
+            self.assertEqual(D.join_lines(sp,'P',active,[other]),active)
+            ids=[it['id'] for it in D.piece(sp,'P')['internals']]
+            self.assertIn(active,ids);self.assertNotIn(other,ids)
+            it=D.internal(D.piece(sp,'P'),active)
+            N,_C,_closed,own=IL.shape(it)
+            self.assertTrue(own);self.assertEqual(len(N),4)        # the dense half one span, not 40 vertices
+            P=np.asarray(it['pts']);self.assertEqual(len(P),40+2)
+            self.assertEqual([f['line'] for f in sp['folds']],[active])
+            self.assertEqual([f['side'] for f in sp['folds']],['A' if active==drawn else 'NONE'])
+            self.assertEqual([e['line'] for e in sp.get('elastic',[])],['DZ'] if active=='DZ' else [])
+        sp=copy.deepcopy(self.sp)
+        with self.assertRaises(ValueError):D.join_lines(sp,'P','DZ',[self.lid])      # not meeting at an end
+        self.assertIn(("Join Lines","ac9_cloth_sim.join_internal_lines","",{}),
+                      DT.menu_items(self.sp,('iline','P','DZ'),'TRANSFORM_PATTERN'))
+        # the Tool tab's Actions have it too, in any tool (grayed where it cannot run)
+        with patch.object(DT,'_span_sel',[]),patch.object(DT,'selected_edges',return_value=[]):
+            rows=[r for r in DT.panel_rows(self.sp,[('iline','P','DZ')],can_run=lambda op:False) if r]
+        self.assertIn("ac9_cloth_sim.join_internal_lines",[r[1] for r in rows])
+
     def test_middle_span_moves_two_nodes_only(self):
         before=IL.shape(D.internal(self.pc,self.lid))[0].copy()
         DT.move_lines(self.sp,DT.span_points(self.sp,'P',self.lid,1),[10,0])

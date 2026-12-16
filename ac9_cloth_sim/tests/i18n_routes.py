@@ -37,7 +37,7 @@ def install(g):
         def test_dynamic_tooltip_exits(self):
             from ac9_cloth_sim.tests.dynamic_tooltip_cases import cases
             samples = list(cases(bpy, g['ROOT']))
-            self.assertEqual(len({cls for cls, _data, _props in samples}), 12)
+            self.assertEqual(len({cls for cls, _data, _props in samples}), 13)
             view = bpy.context.preferences.view
             before = (view.language, view.use_translate_interface, view.use_translate_tooltips)
             misses = set(I.MISSES)
@@ -66,7 +66,7 @@ def install(g):
                 view.language, view.use_translate_interface, view.use_translate_tooltips = before
                 I.MISSES.clear()
                 I.MISSES.update(misses)
-            count(self, total, '実登録12description・70入力の全列挙/真偽×日英×iface/tip独立4設定')
+            count(self, total, '実登録13description・72入力の全列挙/真偽×日英×iface/tip独立4設定')
 
         def test_glossary_bindings(self):
             from ac9_cloth_sim.tests.glossary_bindings import violations
@@ -194,8 +194,7 @@ def install(g):
             count(self,tested,'固定製品原文の全候補×日英×iface/report4設定、実notice記録/カーソル/ネイティブ引数と利用者データ')
 
         def test_explicit_runtime_and_outside_refusals_keep_their_reason(self):
-            from ac9_cloth_sim import distribution as DIST,outside as OUT
-            import numpy as np
+            from ac9_cloth_sim import distribution as DIST
             view=bpy.context.preferences.view
             settings=(view.language,view.use_translate_interface,view.use_translate_reports)
             try:
@@ -212,18 +211,9 @@ def install(g):
                         DIST._report_failure(op,ValueError('unknown private diagnostic'))
                         generic='Runtime operation could not start; check add-on preferences'
                         self.assertEqual(rows,[I.JA[generic] if reports else generic])
-                # Equal/opposed and folded-front samples exercise both actual rejection branches.
-                X=np.array([[0.,0,0],[1,0,0],[0,1,0],[2,0,0],[3,0,0],[2,1,0]])
-                T=np.array([[0,1,2],[3,5,4]])
-                for Y,index in (([[.2,.2,.01],[2.2,.2,.01]],0),
-                                ([[.2,.2,.01]]*3+[[2.2,.2,.01]],1)):
-                    with self.assertRaises(ValueError) as caught:OUT.front_direction(np.array(Y),[(X,T)])
-                    self.assertEqual(caught.exception.product_message.node['key'],OUT.RING_REFUSALS[index])
-                    view.use_translate_interface=True
-                    self.assertEqual(M.render(M.exception_message(caught.exception)),I.JA[OUT.RING_REFUSALS[index]])
             finally:
                 view.language,view.use_translate_interface,view.use_translate_reports=settings
-            count(self,10,'具体的なruntime拒否4設定・未知診断の汎用化維持・実outside法線拒否2経路')
+            count(self,8,'具体的なruntime拒否4設定・未知診断の汎用化維持')
 
         def test_message_save_reload(self):
             language = bpy.context.preferences.view.language
@@ -502,7 +492,11 @@ def install(g):
             ctx = NS(scene=bpy.context.scene, area=NS(header_text_set=outputs.append),
                      workspace=NS(status_text_set=outputs.append),
                      window_manager=NS(modal_handler_add=lambda op: None))
-            original(MT.AC9_OT_MeasurePattern.invoke)(NS(), ctx, None)
+            # Measure Pattern's next click is said at the view's upper left (say.next_step), translated there
+            import importlib
+            say = importlib.import_module(MT.__name__.rsplit('.', 1)[0] + '.say')
+            with patch.object(say, 'next_step', lambda c, o, lines, **k: outputs.append(say._text(lines[0]))):
+                original(MT.AC9_OT_MeasurePattern.invoke)(NS(), ctx, None)
             B._Click.invoke(NS(hint=B.AC9_OT_SimButtonAdd.hint), ctx, None)
             with patch.object(B.store, 'get', return_value=({'buttons': [{'id': 'B1'}]}, {})), \
                     patch.object(B, 'active_id', return_value='B1'):
@@ -510,9 +504,9 @@ def install(g):
                     original(B.AC9_OT_SimButtonMove.invoke)(NS(which=which), ctx, None)
             expected = [
                 '型紙を測る: 外周上の点をクリックし、次にもう1点をクリック。Esc: 終了',
-                'ボタンを追加: 着装した服か型紙のピースをクリック   右クリック／Esc: 終了',
-                'ボタン B1 を移動: 移動先をクリック   右クリック／Esc: 終了',
-                'B1 の穴: 穴を付ける所をクリック   右クリック／Esc: 終了']
+                'ボタンを追加: 着装した服か型紙のピースをクリック   右クリック / Esc: 終了',
+                'ボタン B1 を移動: 移動先をクリック   右クリック / Esc: 終了',
+                'B1 の穴: 穴を付ける所をクリック   右クリック / Esc: 終了']
             self.assertEqual(outputs, expected)
             count(self, len(outputs), '採寸ヘッダー・ボタン追加/移動/穴の実invokeからAPIへの文字')
 

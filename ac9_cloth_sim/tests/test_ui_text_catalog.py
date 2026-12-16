@@ -169,5 +169,29 @@ class Marks(unittest.TestCase):
         self.assertIn('検査の外', rows['Show the seams']['印'])
 
 
+    def test_gray_button_reasons(self):
+        """The parts list says, for each button, whether it can be gray and what it then says: no poll / a poll
+        without a reason / its reasons / a reason made at run time / internal (never a button)."""
+        cat = C.Catalog(self.path, english_left=lambda en: en)
+        cat.see('Pick the piece first', 'poll_message_set', 'ui.py', 'ui.py')
+        cases = {'AC9_OT_always': {}, 'AC9_OT_silent': {'has_poll': True},
+                 'AC9_OT_why': {'has_poll': True, 'poll_texts': ['Pick the piece first']},
+                 'AC9_OT_made': {'has_poll': True, 'poll_dynamic': ['MSG.render']},
+                 'AC9_OT_inner': {'has_poll': True, 'internal': True}}
+        for c, f in cases.items():
+            cat.part(c, kind='operator', name=c[7:], **f)
+        cat.write(lambda en: {'Pick the piece first': '先にピースを選ぶ'}.get(en, ''))
+        text = self.path.read_text(encoding='utf-8')
+        cell = {c: next(C.Catalog._cells(l)[C.Catalog.PART_COLUMNS.index('押せない理由')]
+                        for l in text.splitlines() if f'| {c} |' in l) for c in cases}
+        self.assertEqual(cell['AC9_OT_always'], C.Catalog.NO_POLL)
+        self.assertEqual(cell['AC9_OT_silent'], C.Catalog.SILENT)
+        self.assertEqual(cell['AC9_OT_why'], '理由 1: Pick the piece first → 先にピースを選ぶ')
+        self.assertEqual(cell['AC9_OT_made'], '［状態で決まる: MSG.render］')
+        self.assertEqual(cell['AC9_OT_inner'], C.Catalog.INTERNAL)
+        self.assertIn('押せない時があるボタン 3（理由を出す 2・出さない 1）', text)
+        self.assertIn('押せない理由', C.Catalog._old(cat)['Pick the piece first']['種類'])
+
+
 if __name__ == '__main__':
     unittest.main()

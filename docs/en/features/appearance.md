@@ -17,7 +17,7 @@ Materials control appearance separately from fabric physics. Displaying thicknes
 
 To choose the garment default, deselect everything and use Default Material in AC9 Garment. This simple color control is unavailable for node-driven colors or a selection with different materials.
 
-If the saved-shape notice in the image also appears on your screen, see [which shape to retain](placement.md#saved-shape-warning). This image locates the material controls; it does not instruct everyone to restore a shape.
+If a prompt to resolve the saved shape appears on your screen, see [which shape to retain](placement.md#saved-shape-warning). This image locates the material controls; it does not instruct everyone to restore a shape.
 
 ## Display thickness
 

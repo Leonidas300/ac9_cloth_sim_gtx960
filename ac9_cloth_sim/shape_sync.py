@@ -33,7 +33,10 @@ def topology_key(triangles, count):
     t = np.asarray(triangles, np.int64).reshape(-1, 3)
     if len(t):
         # Face order is immaterial; winding and vertex correspondence are not.
-        t = np.array([np.roll(row, -int(row.argmin())) for row in t])
+        # each row rolled to start at its smallest index, all rows at once (one np.roll per row: 0.6 s on a
+        # 30 000-triangle piece)
+        k = t.argmin(1)[:, None]
+        t = np.take_along_axis(t, (k + np.arange(3)) % 3, 1)
         t = t[np.lexsort(t.T[::-1])]
     return hashlib.sha256(np.asarray([count], np.int64).tobytes() + t.tobytes()).hexdigest()
 
@@ -264,7 +267,7 @@ def line_can_turn(context, spec, name, line, prepared=None):
     pc = S.piece_index(effective).get(name, {})
     il = next((l for l in pc.get('internals', []) if str(l.get('id')) == str(line)), None)
     if fid is None or il is None or len(il.get('pts', ())) < 2:return False
-    ab = PF.split_ab(pat, i, fid, triangles, np.asarray(il['pts'], float), FH.hand(il))
+    ab = PF.line_split(effective, pat, i, name, str(line), triangles)[0]     # with the lines running on (chain)
     return bool(ab is not None and PF.cuts_apart(len(pat[f'V{i}']), triangles, ab[0], ab[1][0], ab[1][1]))
 
 

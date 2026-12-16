@@ -7,7 +7,8 @@ one private copy, including mirrors, before the caller commits a single edit.
 import copy
 import numpy as np
 from . import draft as D, spec as S, iline as IL, point_connection as PC
-from ._i18n import rpt
+from . import refusal as RF
+from ._i18n import rpt, length as len_text
 
 TOL = 0.001  # mm; geometric subdivision error, above saved coordinate rounding
 
@@ -178,6 +179,28 @@ def _width_edges(pc, ids, distance, individual=False):
 
 
 
+def _crossing_why(name, pc, vectors, width, hits):
+    """Why an extension of piece pc (before it) crosses its own outline: the usual cause is an edge next to a moved
+    one no longer than the move, which the moved edge runs past onto the edge beyond (user 2026-12-08: a 5.0 mm edge
+    and a 5 mm width)."""
+    n=len(pc['edges'])
+    dist=float(width) if width is not None else max([float(np.linalg.norm(d)) for d in vectors.values()]+[0.0])
+    short=[]
+    for k,e in enumerate(pc['edges']):
+        if e['id'] in vectors:continue
+        if pc['edges'][(k-1)%n]['id'] in vectors or pc['edges'][(k+1)%n]['id'] in vectors:
+            L=float(S.polyline_len(_edge_points(e)))
+            if L<=dist+TOL:
+                near=min([float(D._dist_to_polyline(np.asarray([q]),_edge_points(e))[0]) for q in hits]+[np.inf])
+                short.append((near,L,e['id']))
+    places=len(hits)
+    if short:
+        _,L,eid=min(short)     # the one where it crosses
+        return rpt("{0}: the extended outline crosses itself ({1} marked): the edge next to it, {2}, is {3} long, "
+                   "no longer than the extension {4}",name,places,eid,len_text(L),len_text(dist))
+    return rpt("{0}: the extended outline crosses itself ({1} marked)",name,places)
+
+
 def _piece(spec, name, vectors, width=None, closed_start=None, individual=False):
     pc=D.piece(spec,name);old=copy.deepcopy(pc);ol=S.Outline(old)
     runs=D.edge_chains(old,vectors)
@@ -255,12 +278,18 @@ def _piece(spec, name, vectors, width=None, closed_start=None, individual=False)
         if eid in ends:new.append(ends[eid])
     pc['edges']=new
     B=_ring(pc)
-    if not np.isfinite(B).all() or not _simple(B) or D.signed_area(B)<=D.signed_area(_ring(old))+1e-7:
-        raise ValueError(rpt("{0}: the extension overlaps or does not add fabric",name))
+    if np.isfinite(B).all() and not _simple(B):
+        # the shape it would make, red, and where it crosses (user 2026-12-08: refused with nothing to see)
+        hits=RF.segment_hits(B,B)
+        raise RF.Refused(_crossing_why(name,old,vectors,width,[p for p,_,_ in hits]),{name:B},[],[p for p,_,_ in hits])
+    if not np.isfinite(B).all() or D.signed_area(B)<=D.signed_area(_ring(old))+1e-7:
+        raise RF.Refused(rpt("{0}: the extension overlaps or does not add fabric",name),
+                         {name:B} if np.isfinite(B).all() else {})
     oldB=_ring(old);samples=np.vstack([oldB,(oldB+np.roll(oldB,-1,axis=0))/2])
     inside,dist=_where(samples,B)
     if not np.all(inside|(dist<=TOL*2)):
-        raise ValueError(rpt("{0}: the original boundary would leave the piece",name))
+        raise RF.Refused(rpt("{0}: the original boundary would leave the piece",name),{name:B},[],
+                         samples[~(inside|(dist<=TOL*2))])
     for path in paths:
         P=np.vstack([_edge_points(old['edges'][D.edge_index(old,e)])[:-1] for e in path['ids']]
                     +[np.asarray(old['edges'][D.edge_index(old,path['ids'][-1])]['pts'][-1:])])
@@ -487,6 +516,5 @@ def _plan(spec, selected_vectors, move_seams, twins, width=None, individual=Fals
             peer=next((p for p in infos[other]['paths'] if set(p['ids'])==mirrored),None)
             if peer:IS.bind(out,name,path['line'],other,peer['line'])
     if not move_seams:_seams(spec,out,infos)
-    bad=D.problems(out,list(infos))
-    if bad:raise ValueError(bad[0])
+    RF.refuse_problems(out,list(infos))
     return out,sorted(infos),{nm:[p['line'] for p in i['paths']] for nm,i in infos.items()}

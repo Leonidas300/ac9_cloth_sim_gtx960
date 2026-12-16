@@ -57,6 +57,97 @@ BEFORE_ATTR = "ac9_fold_before_"   # + k: a placed object's vertices before its 
 SEAM_KEY = "seam:"          # + seam id: a fold at a seam in FOLD_PROP's "line" (the turning piece's own seam edge)
 
 
+def _fold_deg(spec, piece, line):
+    f = next((f for f in (spec or {}).get('folds', []) if f.get('piece') == piece and f.get('line') == line), None)
+    try:
+        return float(f['deg']) if f is not None else 0.0
+    except (KeyError, TypeError, ValueError):
+        return 0.0
+
+
+def chain(spec, piece, line):
+    """[(line id, reversed)] the fold lines of the piece that run on from `line` end to end with the same fold angle
+    (and so the same Mountain / Valley), in order along `line`'s own direction: one fold to Turns and the fills, as
+    one line would be (a curve read from a pattern file in halves; a line drawn on from another's end). reversed: the
+    line runs against that direction. Stops where an end meets more than one such line. [(line, False)] alone when
+    none runs on, the line is closed or has no fold."""
+    from .core import draft as DR
+    pc = S.piece_index(spec or {}).get(piece)
+    its = {str(it['id']): it for it in (pc or {}).get('internals', [])
+           if not it.get('closed') and it.get('kind') != 'baseline' and len(it.get('pts', ())) >= 2}
+    line = str(line)
+    deg = _fold_deg(spec, piece, line)
+    if line not in its or abs(deg) < 1e-6:
+        return [(line, False)]
+    cand = {k: np.asarray(v['pts'], float) for k, v in its.items()
+            if k != line and abs(_fold_deg(spec, piece, k) - deg) < 0.01}
+    P = np.asarray(its[line]['pts'], float)
+    out, used = [(line, False)], {line}
+
+    def next_at(q):
+        hits = [(k, e) for k, Q in cand.items() if k not in used for e in (0, -1)
+                if np.linalg.norm(Q[e] - q) <= DR.JOIN_TOL]
+        return hits[0] if len(hits) == 1 else None
+    tail = P[-1]
+    while (h := next_at(tail)) is not None:       # on from the last point: a line starting there runs the same way
+        k, e = h
+        out.append((k, e == -1))
+        used.add(k)
+        tail = cand[k][0 if e == -1 else -1]
+    head = P[0]
+    while (h := next_at(head)) is not None:       # back from the first point: a line ending there runs the same way
+        k, e = h
+        out.insert(0, (k, e == 0))
+        used.add(k)
+        head = cand[k][-1 if e == 0 else 0]
+    return out
+
+
+def chain_path(spec, piece, members):
+    """The chain's points (n, 2) flat mm, walked in its order (core/draft's internal lines' pts)."""
+    pc = S.piece_index(spec).get(piece, {})
+    its = {str(it['id']): it for it in pc.get('internals', [])}
+    parts = []
+    for k, rev in members:
+        Q = np.asarray(its[str(k)]['pts'], float)
+        Q = Q[::-1] if rev else Q
+        parts.append(Q if not parts else Q[1:])
+    return np.vstack(parts)
+
+
+def chain_side(spec, piece, line, member, rev, side):
+    """The letter on `member` (running against `line` when rev) for the side named `side` on `line`: A is each line's
+    own left walked from its first point (its right with hand -1), so it flips with the walk and with the hand."""
+    if side not in ('A', 'B'):
+        return side
+    pc = S.piece_index(spec).get(piece, {})
+    its = {str(it['id']): it for it in pc.get('internals', [])}
+    same = ((not rev) == (FH.hand(its.get(str(member))) > 0)) == (FH.hand(its.get(str(line))) > 0)
+    return side if same else ('B' if side == 'A' else 'A')
+
+
+def line_split(spec, pat, i, piece, line, T):
+    """split_ab for the line and the fold lines running on from it (chain), with the chain's points (n, 2) flat mm:
+    (split_ab's tuple or None, L). The line alone when a line of the chain is not meshed."""
+    from . import dress as D
+    members = chain(spec, piece, line)
+    fids = [D._fold_fid(pat, piece, str(k)) for k, _ in members]
+    if any(f is None for f in fids):
+        members, fids = [(str(line), False)], [D._fold_fid(pat, piece, str(line))]
+    if fids[0] is None:
+        return None, np.zeros((0, 2))
+    il = next((l for l in S.piece_index(spec).get(piece, {}).get('internals', []) if str(l.get('id')) == str(line)),
+              None)
+    L = chain_path(spec, piece, members) if il is not None else np.zeros((0, 2))
+    return split_ab(pat, i, fids if len(fids) > 1 else fids[0], T, L, FH.hand(il)), L
+
+
+def primary(spec, piece, line):
+    """The line of the chain that the adjusted shape is folded over, for all of it (the first by id): the others'
+    Fold folds it there, once."""
+    return min(str(k) for k, _ in chain(spec, piece, line))
+
+
 def last_side(ob, line):
     """The side line was turned on when last folded, or -1."""
     return next((int(d.get('side', 0)) for d in folded(ob) if d.get('line') == line), -1)
@@ -147,7 +238,7 @@ def _turn_back(ob, info, d):
     return _to_local(info, _to_world(info, best[1]))
 
 
-def _unfold(ob, done, k, info=None):
+def _unfold(ob, done, k, info=None, center=True):
     """Put the object back to its shape before fold k (BEFORE_ATTR), dropping that fold and the ones after it.
     False if that shape was not kept (and, for the last fold, cannot be turned back: _turn_back)."""
     me = ob.data
@@ -170,6 +261,8 @@ def _unfold(ob, done, k, info=None):
             me.attributes.remove(b)
     me.update()
     ob[FOLD_PROP] = json.dumps(done[:k])
+    if center:                      # folded again next (fold): centered once, after
+        PLV.center_in_place(bpy.context, store.get(bpy.context)[0], ob)   # the origin back on the unfolded shape
     return True
 
 
@@ -462,8 +555,10 @@ def sides(context, spec, piece, line, prepared=None, *, preparation=None):
     return shape_info(spec, piece, line, pat, tris, PLV.generated_co(ob, co.reshape(-1, 3)) * 1000.0, org, ob)
 
 
-def shape_info(spec, piece, line, pat, tris, X, org=(0., 0., 0.), ob=None):
-    """Pure fold inputs shared by placement previews and committed shapes (world mm)."""
+def shape_info(spec, piece, line, pat, tris, X, org=(0., 0., 0.), ob=None, memo=None):
+    """Pure fold inputs shared by placement previews and committed shapes (world mm). memo: a dict kept while the
+    mesh and the lines stay (a drag's / the hover's cache): the line's split and whether it cuts the piece apart are
+    read of the flat mesh only, never of where the piece is."""
     from . import dress as D
     pl = spec.get('placement', {}).get(piece, {})
     flat = S.is_flat(pl)
@@ -481,12 +576,18 @@ def shape_info(spec, piece, line, pat, tris, X, org=(0., 0., 0.), ob=None):
     il = next((l for l in pc.get('internals', []) if str(l.get('id')) == str(line)), None)
     if il is None or len(il.get('pts', ())) < 2:
         return None, tx("{0} is not a fold line of {1}", line, piece)
-    L = np.asarray((il or {}).get('pts', ()), float)
-    ab = split_ab(pat, i, fid, tris[i], L, FH.hand(il))
+    mk = (piece, str(line))
+    if memo is not None and mk in memo:
+        ab, L, apart = memo[mk]
+    else:
+        ab, L = line_split(spec, pat, i, piece, line, tris[i])     # the fold lines running on from it too (chain)
+        apart = ab is not None and cuts_apart(n, tris[i], ab[0], ab[1][0], ab[1][1])
+        if memo is not None:
+            memo[mk] = (ab, L, apart)
     if ab is None:
         return None, tx("{0} does not divide {1}", line, piece)
     roll, (fall, other), a_side, flap = ab
-    if not cuts_apart(n, tris[i], roll, fall, other):
+    if not apart:
         return None, tx("{0} does not cut {1} apart (it stops inside the piece): not folded when placed, its angle "
                         "works while simulating", line, piece)
     guide = str(spec['placement'][piece]['guide'])
@@ -527,6 +628,9 @@ def split_ab(pat, i, fid, T, L, hand=1):
     flap = (roll, fall, np.setdiff1d(np.arange(len(V)), np.r_[roll, fall]))
     if len(L):
         roll, fall = _split_end_to_end(V, T, L, roll, fall)
+        other = np.setdiff1d(np.arange(len(V)), np.r_[roll, fall])
+        if not cuts_apart(len(V), T, roll, fall, other):
+            roll, fall = _split_by_regions(V, T, L, roll, fall)
     other = np.setdiff1d(np.arange(len(V)), np.r_[roll, fall])
     return roll, [fall, other], _a_side(V, L, roll, [fall, other], hand), flap
 
@@ -578,6 +682,72 @@ def _split_end_to_end(V, T, L, roll, fall, near=1.0):
     sw[beside & ~on] = np.sign(sd[beside & ~on]) == sg
     fall2 = np.setdiff1d(np.nonzero(sw)[0], roll2)
     return roll2, fall2
+
+
+def _split_by_regions(V, T, L, roll, fall, near=1.0):
+    """(roll, fall) again as the two regions of the mesh the line's vertices wall off, for a line whose two ends are
+    on the outline: the mesh is made along the line, so no edge crosses it and the rest of the piece falls in two.
+    fall: the region holding most of the old fall. Used when the flood and the side-of-the-line test leave edges
+    across the line: past a long curved line's ends they go by the straight line through it (a collar's fold line
+    of 321 mm curving 25 mm: 42 edges joined the two sides at the collar's ends). Unchanged unless exactly two
+    regions."""
+    T = np.asarray(T)
+    E = np.sort(np.vstack([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]]), 1)
+    u, c = np.unique(E, axis=0, return_counts=True)
+    B = u[c == 1]
+    if len(L) < 2 or not len(B) or not len(fall):
+        return roll, fall
+
+    def to_outline(q):
+        a, b = V[B[:, 0]], V[B[:, 1]]
+        ab = b - a
+        t = np.clip(((q - a) * ab).sum(1) / np.maximum((ab * ab).sum(1), 1e-12), 0, 1)
+        return float(np.linalg.norm(a + ab * t[:, None] - q, axis=1).min())
+    if to_outline(L[0]) > near or to_outline(L[-1]) > near:
+        return roll, fall
+    wall = np.zeros(len(V), bool)
+    wall[roll] = True
+    wall |= signed_to_line(V, L)[1] < 0.05        # the outline's vertex at a line's end: it touches both sides
+    E = u[~wall[u[:, 0]] & ~wall[u[:, 1]]]
+    # the mesh's line can stop short of the outline (parts of a line near the outline are not meshed: 6 and 17 mm at
+    # a collar's ends), the two sides joined there: an edge crossing the drawn line is cut too
+    p, r = V[E[:, 0]], V[E[:, 1]] - V[E[:, 0]]
+    # run on past each end a little: an end on the outline lies a hair either side of the outline's edge
+    d0, d1 = L[0] - L[1], L[-1] - L[-2]
+    Lx = np.vstack([L[0] + d0 / max(np.linalg.norm(d0), 1e-9) * 2 * near, L,
+                    L[-1] + d1 / max(np.linalg.norm(d1), 1e-9) * 2 * near])
+    q, s = Lx[:-1], np.diff(Lx, axis=0)
+
+    def cross(a, b):
+        return a[..., 0] * b[..., 1] - a[..., 1] * b[..., 0]
+    den = cross(r[:, None, :], s[None])
+    qp = q[None] - p[:, None, :]
+    with np.errstate(divide='ignore', invalid='ignore'):
+        t = cross(qp, s[None]) / den
+        w = cross(qp, r[:, None, :]) / den
+    hit = ((np.abs(den) > 1e-12) & (t > 0) & (t < 1) & (w >= 0) & (w <= 1)).any(1)
+    E = E[~hit]
+    lab = -np.ones(len(V), int)
+    nbr = [[] for _ in range(len(V))]
+    for a, b in E.tolist():
+        nbr[a].append(b)
+        nbr[b].append(a)
+    n = 0
+    for s in range(len(V)):
+        if wall[s] or lab[s] >= 0:
+            continue
+        lab[s], todo = n, [s]
+        while todo:
+            x = todo.pop()
+            for y in nbr[x]:
+                if lab[y] < 0:
+                    lab[y] = n
+                    todo.append(y)
+        n += 1
+    if n != 2:
+        return roll, fall
+    k = int(np.bincount(lab[fall][lab[fall] >= 0], minlength=2).argmax())
+    return np.nonzero(wall)[0], np.nonzero(lab == k)[0]        # the vertices on the line are its roll
 
 
 def _rigid(info, fall, deg, inward):
@@ -987,6 +1157,11 @@ def set_turn_side(context, piece, line, deg, side, *, preparation=None):
         try:
             with PB.operation(context, owner=preparation, consumer_backup=backup) as preparation:
                 write_angle(context, piece, line, deg, side)
+                # the fold lines running on from it are one fold: the same side on each, by its own letter
+                sp0 = store.get(context)[0]
+                for m, rev in chain(sp0, piece, line):
+                    if str(m) != str(line):
+                        write_angle(context, piece, m, deg, chain_side(sp0, piece, line, m, rev, side))
                 PB.replan_source(preparation)
                 from . import placement as PL
                 if was_legacy and PL.show_start(context, store.get(context)[0], [piece], preparation=preparation) is not None:
@@ -1099,6 +1274,10 @@ def refold(context, piece, line, deg, prepared=None, *, preparation=None):
     spec = _effective(context, store.get(context)[0])
     if spec is None or piece not in spec.get('placement', {}):
         return _note(piece, line, None)
+    if not str(line).startswith(SEAM_KEY):
+        head = primary(spec, piece, line)
+        if head != str(line):           # one fold with the lines running on from it: folded over one of them, once
+            return _note(piece, line, refold(context, piece, head, deg, prepared=prepared, preparation=preparation))
     if not str(line).startswith(SEAM_KEY) and spec_side(spec, piece, line) == 'NONE':
         deg = 0.0          # undo only the placed turn; the signed fold angle in the spec stays active in the solver
     spec = _with_placed(context, spec, piece, preparation=preparation) if abs(deg) >= 1e-6 else spec
@@ -1210,7 +1389,7 @@ def fold(context, spec, piece, line, deg, side, info=None, *, preparation=None):
     if k is not None:
         # folded already: back to its shape before that fold (0 degrees), then folded again at the angle now - a
         # replacement, not added on (user 2026-10-22: 45 degrees to look, then 180)
-        if not _unfold(ob, done, k, info):
+        if not _unfold(ob, done, k, info, center=False):
             return PB.refuse(preparation, tx("{0} is folded already and its shape before it is gone: Back to Placed Shape first", line))
         if len(done) > k + 1:
             redone = tx(" (folded after it, undone: {0})", ", ".join(str(d.get('line')) for d in done[k + 1:]))
@@ -1237,6 +1416,8 @@ def fold(context, spec, piece, line, deg, side, info=None, *, preparation=None):
     gen.data.foreach_set('vector', PLV.generated_co(ob, co).astype(np.float32).ravel())
     me.update()
     ob[FOLD_PROP] = json.dumps(done + [{'line': line, 'deg': float(deg), 'side': int(side)}])
+    # the gizmo on the folded shape (user 2026-12-08): moved in place, as this runs from the Fold field's setter too
+    PLV.center_in_place(context, spec, ob)
     PLV.invalidate_shown()
     msg = tx("{0} folded over {1} ({2:+.0f} deg): {3} vertices", piece, line, deg, nf) + redone
     if info.get('seam') is None:

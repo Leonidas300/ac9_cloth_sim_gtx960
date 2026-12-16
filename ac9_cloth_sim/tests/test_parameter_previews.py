@@ -89,5 +89,26 @@ class ParameterPreviews(unittest.TestCase):
         self.assertTrue(T._ghost['why']);self.assertIsNone(T._ghost['spec'])
         self.assertEqual(ST.text(bpy.context).as_string(),before);q.cancel(bpy.context)
 
+    def test_refused_preview_keeps_the_shape_it_would_make(self):
+        """A refusal with a shape (core/refusal.Refused) is kept for the red preview; the next good value drops it."""
+        from ac9_cloth_sim.core import refusal as RF
+        sp,_=self.fixture('dart')
+        q=self.probe(DA.AC9_OT_SimAddDart,piece='Panel',edge='E1',t=.5,width=.02,length=.03,true_mouth=True)
+        T.ghost_open(q)
+
+        def refused():
+            raise RF.Refused('Not applied: crossing',{'Panel':[[0,0],[100,0],[0,80],[100,80]]},[],[[50,40]])
+        why=T.ghost(q,('refused',1),refused)
+        self.assertEqual(why,'Not applied: crossing')
+        self.assertIsNone(T._ghost['spec'])
+        self.assertEqual(list(T._ghost['refused'].outlines),['Panel'])
+        self.assertEqual(T._ghost['refused'].points.tolist(),[[50.0,40.0]])
+        T.ghost(q,('refused',2),lambda:(sp,['Panel'],[]))
+        self.assertIsNone(T._ghost['refused'])
+        T.ghost(q,('refused',3),lambda:(_ for _ in ()).throw(ValueError('plain')))
+        self.assertIsNone(T._ghost['refused'])          # a refusal without a shape: the reason only, as before
+        q.cancel(bpy.context)
+        self.assertIsNone(T._ghost['refused'])
+
 
 if __name__=='__main__':unittest.main()

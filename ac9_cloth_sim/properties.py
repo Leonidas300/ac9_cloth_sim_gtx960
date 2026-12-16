@@ -659,6 +659,8 @@ class AC9ClothSimProps(PropertyGroup):
     # every internal line drawn on the cloth in 3D, thin; the picked ones are orange whatever this says (user 2026-11-14)
     show_internal_3d: BoolProperty(name=OP.label('show_internal_3d'), default=True, update=_redraw,
                                    description=OP.note('show_internal_3d'))
+    show_back_hatch: BoolProperty(name=OP.label('show_back_hatch'), default=True, update=_redraw,
+                                  description=OP.note('show_back_hatch'))
     # what the add-on found wrong, red on the cloth (diagnose.py; on by default, Fable review b-1, user 2026-11-02)
     diagnosis_display: EnumProperty(name=DIAG.DISPLAY_NAME, description=OP.note('diagnosis_display'), get=_diagnosis_display_get,
         set=_diagnosis_display_set, update=_redraw,
@@ -675,12 +677,19 @@ class AC9ClothSimProps(PropertyGroup):
     show_face_side: BoolProperty(name="Face Side", default=False, update=_redraw,
                                  description="Color the cloth's face blue and its back red. The face is the side the "
                                              "pattern is seen from")
+    show_pins: BoolProperty(name=OP.label('show_pins'), default=True, update=_redraw,
+                            description=OP.note('show_pins'))
     show_guides: BoolProperty(name=OP.label('show_guides'), default=True, update=_redraw,
                               description=OP.note('show_guides'))
     # Edit Guides (guide_edit.py): a left / right pair follows the one moved as its mirror image (user 2026-10-14)
     guide_mirror: BoolProperty(name="Mirror", default=True,
                                description="Moving one arm or leg guide moves the other as its mirror image about "
                                            "the body's center")
+    # 3D Placement: on the outside of a guide (the face out, as ever) or its inside (the face in: a lining, the floor
+    # of a box seen from above), user 2026-12-11
+    place_inside: BoolProperty(name="Inside", default=False, update=_redraw,     # the guides' near / far side drawn
+                               description="Place on the inside of a guide, the cloth's face in (a lining); off: on "
+                                           "the outside, the face out")
     # the pattern tools in the left toolbar (user 2026-10-13: a switch at the top of the sidebar, toolbar.py)
     pattern_tools: BoolProperty(name="Pattern Tools", default=False, update=_pattern_tools,
                                 description="Show the AC9 tools (pattern, seams, measuring tapes, 3D Placement) in "
@@ -693,6 +702,7 @@ class AC9ClothSimProps(PropertyGroup):
                                   ('FABRICS', "Fabrics", "The garment's fabrics and interlinings"),
                                   ('OBSTACLES', "Collision", "What the garment drapes over besides the body"),
                                   ('TAPES', "Tapes", "The tapes on the body"),
+                                  ('PINS', "Pins", "The painted pins"),
                                   ('FASTENERS', "Fasteners", "The buttons and zippers")])
     show_piece_list: BoolProperty(name="Piece List", default=False,
                                   description="List the current garment's pieces with their states")
@@ -722,11 +732,14 @@ class AC9ClothSimProps(PropertyGroup):
     # a piece placed again on a garment already sewn (a collar, a band): the garment is held still while the piece
     # is sewn on, so the stitches bring the piece to it instead of lifting it; let go once the piece is sewn (or when
     # its stitches stop closing). Off: both sides pull and the garment rises toward the piece. Read when a run starts
-    # (solver/newton_vbd.py sew_first 'hold', core/recipe.py LIVE_SEW_FIRST)
+    # (solver/newton_vbd.py sew_first 'hold', core/recipe.py LIVE_SEW_FIRST). Only the pieces that come untouched
+    # from the result are held (core/hold_eligible.py), and none while two pieces placed again are sewn to each other
+    # (two plackets, a collar with its stand)
     hold_while_sewing: BoolProperty(name="Freeze Garment While Sewing", default=True,
                                     description="When a piece is placed again on a garment already sewn, the garment "
-                                                "stays still until the piece is sewn on. Off: the garment is pulled "
-                                                "toward the piece and rises")
+                                                "stays still until the piece is sewn on. Pieces placed again and sewn "
+                                                "to each other are not held. Off: the garment is pulled toward the "
+                                                "piece and rises")
     live_gravity: BoolProperty(name="Gravity", default=True,
                                description="Simulate pulls the cloth down by gravity (can be switched while it runs)")
     # the stroke brush in Live / Local Sim (Ctrl+Shift+drag, user 2026-11-02, DECISIONS cloth-sim-live-stroke-2026-11-02):
@@ -748,8 +761,8 @@ class AC9ClothSimProps(PropertyGroup):
     # a pattern edit carried to the dressed garment and the adjusted shapes at once (on), or left until Update 3D, the
     # switch back on or the next Phase / Live / Local Sim (off: the pattern edits return in 0.1 s instead of up to
     # 1.8 s). User 2026-10-27, DECISIONS cloth-sim-work-screen-layout-2026-10-27 (TASKS 85)
-    # off by default (user 2026-11-13): a carry took 1-2 s per pattern edit and a small edit is hardly seen in the
-    # 3D before a run anyway; the edits wait for Update 3D or the next run
+    # off by default (user 2026-11-13, kept 2026-12-10): with it on, every point moved costs a carry (about 0.8 s on the
+    # standard garment, 0.2 s off). A cut or an extension shows in 3D at once anyway (draft_tool.commit now=True)
     follow_edits: BoolProperty(name="3D Follows Edits", default=False,
                                update=lambda self, context: _follow_edits_on(context) if self.follow_edits else None,
                                description="Each pattern edit changes the dressed garment and the adjusted shapes at "

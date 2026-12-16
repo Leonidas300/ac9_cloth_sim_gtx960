@@ -27,7 +27,9 @@ AC9の運営およびAC9 Cloth Simの開発は、OpenFashionが行っていま�
 
 ## お問い合わせ {#contact}
 
-AC9が公開するツールの不具合や、ツールに関するお問い合わせ：  
+不具合・要望は [GitHub Issues](https://github.com/openfashion-labs/ac9_cloth_sim/issues) へお寄せください。同じことで困っている人の答えにもなり、直したバージョンも Issue でお知らせします。書くときにまとめてほしいことは「[困ったとき → 不具合を相談するとき](troubleshooting.md#report)」にあります（Issue を書くには GitHub のアカウント（無料）が要ります）。使い方で迷ったときは、[困ったとき](troubleshooting.md)と[AI に相談する方法](before-start.md#ask-ai)を見てください。
+
+そのほかのお問い合わせ：  
 [cg-tech@omnisinc.co](mailto:cg-tech@omnisinc.co)
 
 ## 公式SNS {#community}

@@ -7,6 +7,10 @@
 # also pass self.ac9_layer / ac9_tri_sign / ac9_wrong (zero-length = off), and the penetration-free collision
 # detection marks the wrong-side vertices (ac9_layer_mark_wrong) after the detection. The arrays default to
 # zero-length (_ac9_layer_arrays), so a solver nobody sets them on runs as before.
+# 2026-10-29 .. 2026-12-09: follower loads for folded plackets; bounded cross-layer recovery queries with witnessed
+# edge-face contacts; the Native batched run (fewer graph captures and buffer writes, no bound placement before
+# each color); diagnostic counters of the planar truncation; the soft pins (self.ac9_pin_index / _target /
+# _stiffness, unset or zero-length = off).
 
 from __future__ import annotations
 
@@ -53,6 +57,7 @@ from .particle_vbd_kernels import (
     accumulate_particle_body_contact_force_and_hessian,
     accumulate_self_contact_force_and_hessian,
     accumulate_spring_force_and_hessian,
+    ac9_accumulate_pin_force_and_hessian,
     # Planar DAT (Divide and Truncate) kernels
     apply_planar_truncation_parallel_by_collision,
     apply_truncation_ts,
@@ -3310,6 +3315,21 @@ class SolverVBD(SolverBase, CouplingInterface):
                     ],
                     outputs=[self.particle_forces, self.particle_hessians],
                     dim=model.spring_count,
+                    device=self.device,
+                )
+
+            # AC9 soft pins (self.ac9_pin_index / _target / _stiffness, unset or zero-length = off): an energy on the
+            # vertex, no target particle (REVIEW_fable_pin_side_effect_2026-12-09)
+            _ac9_pi = getattr(self, 'ac9_pin_index', None)
+            if _ac9_pi is not None and _ac9_pi.shape[0]:
+                # launched now even with Native 3's contact queue (flushed below): both only add into this color's
+                # forces before its solve, and the adds commute
+                wp.launch(
+                    kernel=ac9_accumulate_pin_force_and_hessian,
+                    inputs=[color, state_in.particle_q, self.model.particle_colors, _ac9_pi, self.ac9_pin_target,
+                            self.ac9_pin_stiffness],
+                    outputs=[self.particle_forces, self.particle_hessians],
+                    dim=_ac9_pi.shape[0],
                     device=self.device,
                 )
 

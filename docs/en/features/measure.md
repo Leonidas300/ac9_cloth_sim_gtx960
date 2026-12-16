@@ -28,7 +28,7 @@ Measurement labels in the viewport use `name: value` for body measurements, tape
 
 - The body measured is the one in the **Body** panel's field.
 - **Measure Body**: measures the body. Height, circumferences (one full loop around the bust, waist, hips, neck, arm, and leg), and back length. The places measured are drawn as lines around the body. It assumes the body is standing straight and facing -Y. **Body & Garment Measurements** shows or hides its lines and labels.
-- The table (**Body**, **Cloth**, **Ease**) has one item per row, in the scene's unit (**Units** on the Setup panel). **Cloth** is the garment's circumference at the same height (after **Measure Garment**). If the garment doesn't cover that spot, it shows "open". **Ease** is the ease. Press an item name and the place measured on the body lights up. The reset icon at the lower right of the table returns all lines to where they were first found.
+- The table (**Body**, **Cloth**, **Ease**) has one item per row, in the scene's unit (**Units** on the Setup panel). **Cloth** is the garment's circumference at the same height (after **Measure Garment**). If the garment doesn't cover that spot, it shows "open". **Ease** is the garment circumference minus the body circumference at the same height. Press an item name and the place measured on the body lights up. The reset icon at the lower right of the table returns all lines to where they were first found.
 
 Manual garment measurement uses the **currently displayed frame**. Move to the last frame first (Shift+Right Arrow) to measure the final shape. This is separate from automatic measurement when simulation ends.
 
@@ -51,6 +51,10 @@ Around in the Measure panel and Tape Around in the 3D toolbar select the same to
 4. Click to keep one tape.
 
 Backspace or Ctrl+Z removes the last unfinished point; Esc or right-click cancels this tape. Choose a new third point if the points are nearly collinear or on separate rings. A taut tape can bridge hollows without touching every specified point.
+
+[![Fix two points at the shoulder and move the third point to choose the tape's tilt](../../ja/img/shoulder.gif)](../../ja/img/shoulder.gif)
+
+The first two points are fixed at the shoulder. Moving the third point up and down changes the ring's tilt before confirmation.
 
 ### Other modes and editing
 

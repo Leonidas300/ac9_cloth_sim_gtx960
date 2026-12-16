@@ -9,8 +9,8 @@ refusal went only to the status bar, far from where the person was looking. Now:
 
 - a WARNING or ERROR met while answering a press or key in a 3D view (the 3D view and the pattern view) is also
   shown by the cursor for a few seconds when the operator that reported it did not finish (CANCELLED, still running,
-  or an exception): "done, but note this" stays in the status bar only (preference "Show Refusals by the Cursor",
-  on by default). The operator's own return decides, not the outermost one's: a tool's click returns FINISHED after
+  or an exception) (preference "Show Refusals by the Cursor", on by default); "done, but note this" (the operator
+  finished) goes to the upper left in orange until the next press (say.show_caution). The operator's own return decides, not the outermost one's: a tool's click returns FINISHED after
   the operator it started refused;
 - a WARNING or ERROR from an operator called inside another is reported again by the outer one when it returns, so
   it reaches the status bar too;
@@ -113,7 +113,18 @@ def _decide(op, failed):
 
 
 def _show_held(context):
-    """The outermost operator returned: the last refusal decided 'show' goes by the cursor (once per text)."""
+    """The outermost operator returned: the last refusal decided 'show' goes by the cursor (once per text); a warning
+    of an operator that finished ('quiet': done, with something to know) goes to the upper left in orange
+    (say.show_caution, core/message_policy 'done with a caution'; before, it reached the status bar only)."""
+    done = [e for e in _held if e['decided'] == 'quiet' and 'WARNING' in e['kinds']]
+    if done:
+        try:
+            from . import say
+            for e in done:
+                say.show_caution(_first_line(e['text']))
+                e['upper_left'] = True
+        except Exception as exc:                        # noqa: BLE001 -- a note must never stop the operator
+            done[-1]['caution_error'] = repr(exc)
     items = [e for e in _held if e['decided'] == 'show']
     _held.clear()
     if not items:
@@ -148,6 +159,11 @@ def _dismiss():
         from . import toolbar as TB
         TB.dismiss_note('press')
     except Exception:                                   # noqa: BLE001 -- a note must never stop the operator
+        pass
+    try:
+        from . import say
+        say.pressed()                                   # an orange caution at the upper left goes too
+    except Exception:                                   # noqa: BLE001
         pass
 
 

@@ -519,11 +519,18 @@ def _interior(Vb, Vi_a, ca, sides, h, holes=()):
 
 
 def _interior_cached(Vb, Vi_a, ca, sides, h, holes=()):
-    """_interior through the cache: (interior points, counts, read from the cache)."""
-    hs = hashlib.sha1(f"mesher {MESHER_VERSION} h {float(h)!r} sides {len(sides)}".encode())
+    """_interior through the cache: (interior points, counts, read from the cache). Keyed in the piece's own frame (its
+    lower left corner at 0, rounded to 1e-6 mm) and kept in it, so a piece moved in the layout -- a copy put beside its
+    original -- reads the original's points shifted (a big piece's copy built its 15 000 points again: 1.4 s,
+    2026-12-10). Made where the piece is, as before: the smoothing moves points up to 0.07 mm when the outline moves by
+    1e-6 mm, so a piece made again gets the very points it had."""
+    Vb = np.asarray(Vb, float)
+    lo = Vb.min(0) if len(Vb) else np.zeros(2)
+    rel = lambda a: np.round(np.asarray(a, float).reshape(-1, 2) - lo, 6)
+    hs = hashlib.sha1(f"mesher {MESHER_VERSION} frame own h {float(h)!r} sides {len(sides)}".encode())
     if len(holes):                                   # a piece without holes keeps the key it had before them
         hs.update(f" holes {len(holes)}".encode())
-    for a in [Vb, Vi_a, ca] + sides + list(holes):
+    for a in [rel(Vb), rel(Vi_a), np.asarray(ca)] + [rel(P) for P in sides] + [rel(R) for R in holes]:
         a = np.ascontiguousarray(a)
         hs.update(str(a.shape).encode())
         hs.update(a.tobytes())
@@ -534,7 +541,7 @@ def _interior_cached(Vb, Vi_a, ca, sides, h, holes=()):
             _INTERIOR.move_to_end(key)
     if hit is not None:
         Vg, cnt = hit
-        return Vg.copy(), cnt, True
+        return Vg + lo, cnt, True
     cache_dir = CACHE_DIR
     fn = os.path.join(cache_dir, key[:2], key + '.npz') if cache_dir else None
     if fn and os.path.exists(fn):
@@ -543,19 +550,20 @@ def _interior_cached(Vb, Vi_a, ca, sides, h, holes=()):
                 Vg, cnt = z['Vg'], (int(z['cnt'][0]), int(z['cnt'][1]))
             with _INTERIOR_LOCK:
                 _INTERIOR[key] = (Vg, cnt)
-            return Vg.copy(), cnt, True
+            return Vg + lo, cnt, True
         except (OSError, ValueError, KeyError):
             pass
     Vg, cnt = _interior(Vb, Vi_a, ca, sides, h, holes)
+    Vr = Vg - lo
     with _INTERIOR_LOCK:
-        _INTERIOR[key] = (Vg.copy(), cnt)
+        _INTERIOR[key] = (Vr, cnt)
         while len(_INTERIOR) > _INTERIOR_MAX:
             _INTERIOR.popitem(last=False)
     if fn:
         try:
             os.makedirs(os.path.dirname(fn), exist_ok=True)
             tmp = fn + f'.{threading.get_ident()}.tmp.npz'
-            np.savez(tmp, Vg=Vg, cnt=np.asarray(cnt, np.int64))
+            np.savez(tmp, Vg=Vr, cnt=np.asarray(cnt, np.int64))
             os.replace(tmp, fn)
         except OSError:
             pass                                    # a cache that cannot be written is only slower
@@ -786,7 +794,19 @@ def _build(spec, h, stop):
                     stats['merged internal samples'] += 1
                 idx.append(base + j)
                 seam_vid[(si, ks, k)] = (name, base + j)
-            cons += [(a, b) for a, b in zip(idx[:-1], idx[1:]) if a != b and (a >= nb or b >= nb)]
+            # a step that crosses the outline is no constraint, as on a fold line below: a sewn pocket whose top runs
+            # 2.3 mm over the tip of an opened dart had one sample put on one leg of the dart (within 0.5 h) and the
+            # step to the next sample crossed the other leg -- the triangulation added a vertex, "Could not mesh"
+            # (a 70 x 90 mm pocket cloned and sewn on a shirt front at 6 mm, 2026-12-09). Its samples stay sewn
+            def at(v):
+                return Vb[v] if v < nb else Vi[v - base]
+            for a, b in zip(idx[:-1], idx[1:]):
+                if a == b or (a < nb and b < nb):
+                    continue
+                if seg_meets_ring(at(a), at(b), Vb, LINE_GAP):
+                    stats['sewn line steps across the outline'] += 1
+                    continue
+                cons.append((a, b))
             sewn_vids[line] += [v for v in idx if v >= nb]
         fold_of = {}
         folded_lines = {(f['piece'], f['line']) for f in spec.get('folds', []) if f.get('line') and f.get('deg')}

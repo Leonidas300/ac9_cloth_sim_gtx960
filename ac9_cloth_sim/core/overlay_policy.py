@@ -19,6 +19,14 @@ OFF = 'Overlays are off'
 WORKING = 'Pattern seams stay visible while sewing'
 PATTERN_ACTION = 'Use the pattern view to move silhouettes'
 DOMAINS = {'PATTERN': 'Pattern', 'WORLD': '3D', 'BOTH': 'Pattern & 3D', 'NONE': ''}
+# Operational status, outside the user's decoration switches; no stored property.
+PREPARATION_NOTICE = {'domain': 'BOTH', 'follows_master': False, 'color': (0.55, 0.8, 1.0)}
+
+
+def preparation_notice_in(view):
+    return PREPARATION_NOTICE['domain'] in ('BOTH', view)
+
+
 GROUPS = (('seams', 'Seams'), ('pieces', 'Pieces'), ('measure', 'Measure'),
           ('placement', 'Placement & Silhouettes'), ('diagnosis', None))
 # Not Overlays: what the Work Screen's 3D view shows (view_show; user 2026-11-29, DECISIONS
@@ -56,8 +64,12 @@ ENTRIES = (
     _entry('show_pattern_grid', 'Grid', 'pieces', 'PATTERN',
            note='Show a grid under the pattern (1 / 10 / 100 mm as you zoom); snapping to it works only while shown',
            extra=('shape_tool.draw_snap_settings',)),
+    _entry('show_pins', 'Pins', 'pieces', 'WORLD',
+           note='Show the painted pins in 3D while Simulate runs'),
     _entry('show_internal_3d', 'Internal Lines', 'pieces', 'WORLD',
            note='Show internal lines in 3D; selected lines may remain highlighted when this is off'),
+    _entry('show_back_hatch', 'Back Hatching', 'pieces', 'WORLD',
+           note="Hatch the back of the pieces in 3D in black and white, whatever the fabric's color"),
     _entry('show_body', 'Body & Garment Measurements', 'measure', 'WORLD', owner='measure',
            note='Show body measurement lines and labels, and corresponding garment measurement lines in 3D',
            extra=('measure_tool.AC9_PT_SimMeasure',)),
@@ -65,7 +77,7 @@ ENTRIES = (
            note='Show manual tapes in 3D and measurement lines and values on the pattern',
            extra=('measure_tool.AC9_PT_SimMeasure',)),
     _entry('show_guides', 'Placement Guides', 'placement', 'WORLD',
-           note='Show placement guides in 3D', extra=('ui.AC9_PT_SimPlacement',)),
+           note='Show placement guides in 3D'),
     _entry('show_silhouette_avatar', 'Avatar Silhouette', 'placement', 'PATTERN',
            note='Show the avatar silhouette on the pattern'),
     _entry('show_silhouette_collisions', 'Collision Silhouettes', 'placement', 'PATTERN',
@@ -166,4 +178,9 @@ def reference(translate=lambda s: s):
              "Work Screen: each view's Overlays lists its own rows and those for both (Pattern & 3D); its eye is that "
              "view's master switch. Elsewhere every row and one eye for both.",
              '作業画面: 各ビューのオーバーレイは自分の表示先の行と両方に効く行だけ。目はそのビューの主スイッチ。ほかのワークスペースでは全部の行と、両方を切る目 1 つ。', '']
+    rows += ['Preparation status / 準備状態: ' + DOMAINS[PREPARATION_NOTICE['domain']] +
+             ' / 型紙・3D。' + (' Follows Overlays. / オーバーレイに従う。' if PREPARATION_NOTICE['follows_master'] else
+             ' Independent of Overlays; an operational notice, not a decoration setting. / オーバーレイの目と独立した動作状態の知らせ。'),
+             'Initial preparation shows elapsed time before Simulate is pressed; pattern creation and placement remain available. / '
+             '初回準備ではシミュレートを押す前から経過時間と型紙作成・配置を続けられる案内を表示。', '']
     return '\n'.join(rows)

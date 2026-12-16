@@ -18,7 +18,7 @@ ARGS = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
 if ARGS:
     sys.path.insert(0, ARGS[0])
 import ac9_cloth_sim                                         # noqa: E402
-from ac9_cloth_sim import notice, toolbar as TB              # noqa: E402
+from ac9_cloth_sim import notice, say, toolbar as TB         # noqa: E402
 
 
 class TEST_OT_notice_inner(bpy.types.Operator):
@@ -101,13 +101,31 @@ class Notice(unittest.TestCase):
         self.assertTrue(any(e.get('relayed') for e in got))
         self.assertEqual(shown, ["Inner refused"])
 
-    def test_a_warning_from_an_operator_that_finished_stays_in_the_status_bar(self):
+    def test_a_warning_from_an_operator_that_finished_goes_to_the_upper_left_in_orange(self):
+        # done, with something to know: not by the cursor (that is for refusals) but at the upper left, orange, until
+        # the next press (core/message_policy 'done with a caution'); before, the status bar only
         notice.RING.clear()
-        shown = []
-        with patch.object(notice, '_at_cursor', side_effect=lambda c, text: shown.append(text) or True):
+        shown, orange = [], []
+        with patch.object(notice, '_at_cursor', side_effect=lambda c, text: shown.append(text) or True), \
+                patch.object(say, 'show_caution', side_effect=orange.append):
             bpy.ops.test_notice.done()
         self.assertEqual(shown, [])
+        self.assertEqual(orange, ["Done, but note this"])
         self.assertEqual([e['decided'] for e in notice.RING if e['text'] == "Done, but note this"], ['quiet'])
+
+    def test_a_refusal_is_not_orange(self):
+        orange = []
+        with patch.object(say, 'show_caution', side_effect=orange.append):
+            got, shown = self.nested('WARNING')
+        self.assertEqual(shown, ["Inner refused"])
+        self.assertEqual(orange, [])
+
+    def test_the_same_caution_twice_is_kept_once(self):
+        say._shown.clear()
+        say.show_caution("Twice")
+        say.show_caution("Twice")
+        self.assertEqual(sum(1 for e in say._shown.values() if e['lines'] == ["Twice"]), 1)
+        say._shown.clear()
 
     def test_a_hold_timer_answers_the_press(self):
         class Hold:

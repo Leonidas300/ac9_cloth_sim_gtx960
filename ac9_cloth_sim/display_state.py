@@ -88,12 +88,16 @@ def plan(spec, result=(), placed=(), reset=(), hidden=()):
     (piece_hide: not drawn in 3D, still simulated); an Off piece has no eye."""
     result, placed, reset, hidden = set(result), set(placed), set(reset), set(hidden)
     pcs = {pc['name']: pc for pc in spec['pieces']}
+    # a piece with no placement (its pair's twin following counts, as a simulation reads it) is unplaced: never drawn
+    # from the result, whatever the hiding mark says (one record for "unplaced", 2026-12-08)
+    kept = S.placed_after_twins(spec)
+    unplaced = {n for n in pcs if n not in kept}
     out = {}
     for n in pcs.keys() | result:
         pc = pcs.get(n)
         st = S.piece_state(pc) if pc is not None else 'off_all'
-        source = ('none' if n in reset and n not in placed and n not in spec.get('placement', {})
-                  else 'placed' if n in placed and (n in reset or n not in result)
+        source = ('none' if n not in placed and (n in unplaced or n in reset and n not in spec.get('placement', {}))
+                  else 'placed' if n in placed and (n in reset or n not in result or n in unplaced)
                   else 'result' if n in result else 'placed' if n in placed
                   else 'proxy' if n in spec.get('placement', {}) else 'none')
         out[n] = {'state': st, 'source': source, 'solid': st not in OFF,

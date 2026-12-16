@@ -8,7 +8,7 @@ from pathlib import Path
 ARGS=sys.argv[sys.argv.index('--')+1:];OUT=Path(ARGS[1]);OUT.parent.mkdir(parents=True,exist_ok=True)
 sys.path.insert(0,ARGS[0]);sys.path.insert(0,str(Path(__file__).resolve().parent))
 import bpy,numpy as np,ac9_cloth_sim as A
-from ac9_cloth_sim import draft_tool as T,store,pattern_view as PV,dress as DR,placed_view as PLV,place_seam as PS
+from ac9_cloth_sim import draft_tool as T,store,pattern_view as PV,dress as DR,placed_view as PLV,place_seam as PS,outside as OUTSIDE
 from ac9_cloth_sim.core import spec as S,draft as D,transfer as TR
 from symmetry_scene import setup,snapshot
 RESULT={'ok':False,'cases':[]}
@@ -117,14 +117,18 @@ try:
         row['placed_new_pieces']=sorted(set(new)&set(obs))
         assert row['placed_new_pieces']==new
         row['placed_vertex_counts']={k:len(obs[k].data.vertices) for k in new}
-        got=PS.fresh_shapes(bpy.context);pat,_,xyz=got;pn=list(map(str,pat['names']))
+        got=PS.fresh_shapes(bpy.context) or PS.shapes(bpy.context,store.get(bpy.context)[0])[0];pat,_,xyz=got;pn=list(map(str,pat['names']))
         gaps={}
+        tg=[pn.index(t) for t in ('Panel','Panel_R') if t in pn]
         for nm in new:
             k=pn.index(nm);st=np.asarray(pat['stitch']).reshape(-1,4)
-            pairs=st[(st[:,0]==k)|(st[:,2]==k)]
+            pairs=st[((st[:,0]==k)&np.isin(st[:,2],tg))|((st[:,2]==k)&np.isin(st[:,0],tg))]
             assert len(pairs)
-            gaps[nm]=max(float(np.linalg.norm(xyz[int(a)][int(ai)]-xyz[int(b)][int(bi)])) for a,ai,b,bi in pairs)
-        row['max_sewn_gap_mm']=gaps;assert max(gaps.values())<.001,gaps
+            d=[float(np.linalg.norm(xyz[int(a)][int(ai)]-xyz[int(b)][int(bi)])) for a,ai,b,bi in pairs]
+            gaps[nm]=[min(d),max(d)]
+        # sewn onto the targets, then the whole piece 8 mm outward, rigid: every sewn point 8 mm off its partner
+        row['sewn_gap_mm']=gaps
+        assert all(abs(lo-OUTSIDE.GAP_MM)<.01 and abs(hi-OUTSIDE.GAP_MM)<.01 for lo,hi in gaps.values()),gaps
         row['placement_status']=bpy.context.scene.ac9_cloth_sim.dress_status
         placed=snapshot()
         # Include actual placed mesh coordinates in addition to the dressed garment's untouched source.
@@ -142,7 +146,11 @@ try:
     before=snapshot()
     maps=None
     if action=='cut':
-        result=bpy.ops.ac9_cloth_sim.cut_line('EXEC_DEFAULT',True,piece=n,line=l)
+        # a cut goes to the 3D at once (2026-12-10); the waiting path is the one a refused update leaves
+        from unittest.mock import patch
+        from ac9_cloth_sim import draft_tool as _DT
+        with patch.object(_DT,'sync_3d',return_value=''):
+            result=bpy.ops.ac9_cloth_sim.cut_line('EXEC_DEFAULT',True,piece=n,line=l)
     else:
         from ac9_cloth_sim import dart_ui as DU
         from ac9_cloth_sim.core import dart as DA

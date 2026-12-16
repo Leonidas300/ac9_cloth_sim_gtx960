@@ -1,0 +1,22 @@
+name: 要望 / Feature request
+description: こうなってほしい / Suggest an idea or improvement
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: 日本語でも英語でも書けます。You can write in Japanese or English.
+  - type: textarea
+    id: problem
+    attributes:
+      label: 困っていること / What problem does this solve
+      description: どんな服・どんな作業で困るかを書いてください。Which garment or task makes it hard.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: こうなってほしい / What you would like
+  - type: textarea
+    id: now
+    attributes:
+      label: 今はどうしているか / What you do now

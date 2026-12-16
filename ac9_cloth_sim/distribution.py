@@ -16,6 +16,16 @@ _VERIFY_PENDING = globals().get('_VERIFY_PENDING',False)
 _INSTALLING = globals().get('_INSTALLING',False)
 _INSTALL_TICK = globals().get('_INSTALL_TICK')
 _REPAIR_TICK = globals().get('_REPAIR_TICK')
+_FIRST_PREPARE = globals().get('_FIRST_PREPARE')
+_FIRST_PREPARE_TICK = globals().get('_FIRST_PREPARE_TICK')
+_PREPARE_REQUEST_TICK = globals().get('_PREPARE_REQUEST_TICK')
+_INSTALL_GENERATION = globals().get('_INSTALL_GENERATION', 0)
+_REGISTERED = False
+_FIRST_PREPARE_REQUESTED = False
+_FIRST_PREPARE_REQUESTED_AT = None
+_FIRST_PREPARE_DRAW_KEY = None
+EDIT_WHILE_PREPARING = 'You can create patterns and place pieces while preparation continues.'
+SIMULATION_AFTER_PREPARING = 'Simulation becomes available when preparation finishes.'
 # True when the runtime extension is enabled but its packages are gone from Blender's shared wheel folder.
 _MISSING = globals().get('_MISSING', False)
 _HEAL_NOTIFY = globals().get('_HEAL_NOTIFY')  # 'auto' or 'press' while a repair that heal_after_load started runs
@@ -64,7 +74,7 @@ def runtime_enabled(context):
 
 def request_install(context):
     import bpy
-    global _REPAIR, _VERIFY_PENDING, _INSTALLING, _INSTALL_TICK
+    global _REPAIR, _VERIFY_PENDING, _INSTALLING, _INSTALL_TICK, _INSTALL_GENERATION
     if not contract():
         raise MSG.error(RuntimeError, 'This build does not use a separate runtime')
     if not bpy.app.online_access:
@@ -80,6 +90,8 @@ def request_install(context):
         _VERIFY_PENDING=_VERIFY_PENDING or (_REPAIR.published and _REPAIR.state!='ready')
         _REPAIR = None
     _, index = own_runtime(context)
+    _INSTALL_GENERATION += 1
+    generation = _INSTALL_GENERATION
     _INSTALLING=True
     try:
         result=bpy.ops.extensions.package_install('INVOKE_DEFAULT', repo_index=index,
@@ -100,6 +112,9 @@ def request_install(context):
             if _REPAIR_TICK is not None:_REPAIR_TICK()
             if _REPAIR is not None and _REPAIR.busy:return .2
             _INSTALLING=False
+            if (_REGISTERED and generation == _INSTALL_GENERATION and _REPAIR is not None
+                    and _REPAIR.state == 'ready' and not _VERIFY_PENDING):
+                request_initial_prepare(generation)
             return None
         if any(repo_lock_directory_query(r.directory,bpy.app.tempdir) is not None
                for r in bpy.context.preferences.extensions.repos if r.enabled and (r.use_remote_url or r.source!='SYSTEM')):
@@ -124,9 +139,7 @@ def restore_local(context):
     if not contract():
         raise MSG.error(RuntimeError, 'This build does not use a separate runtime')
     from . import dress
-    if (dress.AC9_OT_SimDress.running() or dress._LIVE_SESSION is not None
-            or dress._STANDBY.get('proc') is not None or dress._PREPARED.candidate is not None
-            or dress.retired_running()):
+    if not _workers_released():
         raise MSG.error(RuntimeError, 'Release the owned simulation workers before repairing the runtime')
     module, _ = own_runtime(context)
     if module not in context.preferences.addons:
@@ -141,9 +154,12 @@ def restore_local(context):
     return validate_child(context)
 
 
-def _workers_released():
+def _workers_released(*, for_initial=False):
     from . import dress
-    return not (dress.AC9_OT_SimDress.running() or dress._LIVE_SESSION is not None
+    return not ((_FIRST_PREPARE_REQUESTED and not for_initial)
+                or (_FIRST_PREPARE is not None and _FIRST_PREPARE.busy)
+                or dress.AC9_OT_SimDress.running() or dress._LIVE_SESSION is not None
+                or getattr(dress, '_SESSION_ACQUIRE', None) is not None
                 or dress._STANDBY.get('proc') is not None or dress._PREPARED.candidate is not None
                 or dress.retired_running())
 
@@ -341,8 +357,115 @@ def heal_after_load(by_press=False):
 
 
 def worker_blocked():
+    return (_FIRST_PREPARE_REQUESTED or (_FIRST_PREPARE is not None and _FIRST_PREPARE.busy)
+            or _runtime_files_blocked())
+
+
+def _runtime_files_blocked():
     return _CONTRACT_ENABLED and (_INSTALLING or _VERIFY_PENDING or (_REPAIR is not None and
         (_REPAIR.busy or _REPAIR.state=='failed' or (_REPAIR.published and _REPAIR.validation is None))))
+
+
+def request_initial_prepare(generation):
+    """Retain the request across retirement, but never across disable/re-register."""
+    global _PREPARE_REQUEST_TICK, _FIRST_PREPARE_REQUESTED, _FIRST_PREPARE_REQUESTED_AT
+    _FIRST_PREPARE_REQUESTED = True
+    _FIRST_PREPARE_REQUESTED_AT = time.monotonic()
+    _redraw_initial_prepare(force=True)
+    def tick():
+        global _FIRST_PREPARE_REQUESTED, _FIRST_PREPARE_REQUESTED_AT
+        _redraw_initial_prepare()
+        if not _REGISTERED or generation != _INSTALL_GENERATION:
+            _FIRST_PREPARE_REQUESTED = False
+            _FIRST_PREPARE_REQUESTED_AT = None
+            _redraw_initial_prepare()
+            return None
+        from . import dress
+        if (_runtime_files_blocked() or (_FIRST_PREPARE is not None and _FIRST_PREPARE.busy)
+                or dress.AC9_OT_SimDress.running()):
+            return .2
+        if not dress.standby_enabled(bpy.context):
+            _FIRST_PREPARE_REQUESTED = False
+            _FIRST_PREPARE_REQUESTED_AT = None
+            _redraw_initial_prepare()
+            return None
+        if not _workers_released(for_initial=True):
+            dress.standby_end('initial_compute_preparation')
+            return .2
+        # No Blender event runs between releasing this request and adopting the
+        # worker below. Its own snapshot must pass the ordinary runtime guard.
+        _FIRST_PREPARE_REQUESTED = False
+        prepare_after_install(bpy.context, generation=generation)
+        _redraw_initial_prepare()
+        return None
+    _PREPARE_REQUEST_TICK = tick
+    bpy.app.timers.register(tick, first_interval=.2, persistent=True)
+
+
+def prepare_after_install(context, *, generation=None):
+    """Only the successful install monitor requests this; no scene or garment is built."""
+    global _FIRST_PREPARE, _FIRST_PREPARE_TICK, _FIRST_PREPARE_REQUESTED_AT
+    from . import dress
+    from .core.first_prepare import FirstPrepare
+    if (not _REGISTERED or generation != _INSTALL_GENERATION or worker_blocked()
+            or not _workers_released() or not dress.standby_enabled(context)):
+        return
+    snapshot = dress._session_snapshot(context, allow_empty=True)
+    if snapshot is None:
+        return
+    _FIRST_PREPARE = FirstPrepare(snapshot, dress._gpu_free_mb, dress.STANDBY_MIN_FREE_MB)
+    if _FIRST_PREPARE_REQUESTED_AT is not None:
+        _FIRST_PREPARE.started_at = _FIRST_PREPARE_REQUESTED_AT
+        _FIRST_PREPARE_REQUESTED_AT = None
+    job = _FIRST_PREPARE
+    def tick():
+        _redraw_initial_prepare()
+        if job.busy:
+            return .2
+        # Reuse normal click-time compatibility and readiness checks after this
+        # worker has exited. A ready preloader never means every garment is built.
+        if (_REGISTERED and generation == _INSTALL_GENERATION
+                and job.state == 'ready' and not worker_blocked()):
+            dress.standby_wake(bpy.context)
+        return None
+    _FIRST_PREPARE_TICK = tick
+    bpy.app.timers.register(tick, first_interval=.2, persistent=True)
+
+
+def initial_prepare_state():
+    if _FIRST_PREPARE_REQUESTED or (_FIRST_PREPARE is not None and _FIRST_PREPARE.busy):
+        return 'loading'
+    return _FIRST_PREPARE.state if _FIRST_PREPARE is not None else None
+
+
+def initial_prepare_elapsed():
+    """Read-only UI snapshot, including the reserved interval before child start."""
+    if _FIRST_PREPARE_REQUESTED:
+        started = _FIRST_PREPARE_REQUESTED_AT
+    elif _FIRST_PREPARE is not None and _FIRST_PREPARE.busy:
+        started = getattr(_FIRST_PREPARE, 'started_at', None)
+    else:
+        return None
+    return max(0.0, time.monotonic() - started) if started is not None else 0.0
+
+
+def _redraw_initial_prepare(*, force=False):
+    global _FIRST_PREPARE_DRAW_KEY
+    state, elapsed = initial_prepare_state(), initial_prepare_elapsed()
+    key = (state, round(elapsed) if elapsed is not None else None)
+    previous = _FIRST_PREPARE_DRAW_KEY
+    if not force and key == previous:
+        return
+    _FIRST_PREPARE_DRAW_KEY = key
+    transition = force or previous is None or state != previous[0]
+    surfaces = {'VIEW_3D', 'PROPERTIES'}
+    if transition:
+        surfaces.add('PREFERENCES')
+    wm = getattr(bpy.context, 'window_manager', None)
+    for window in getattr(wm, 'windows', ()):
+        for area in window.screen.areas:
+            if area.type in surfaces:
+                area.tag_redraw()
 
 
 def runtime_environment_snapshot():
@@ -373,6 +496,12 @@ def runtime_environment(python, environment):
 
 
 def launch_error():
+    global _FIRST_PREPARE
+    if _FIRST_PREPARE_REQUESTED or (_FIRST_PREPARE is not None and _FIRST_PREPARE.busy):
+        return 'Initial compute preparation is running; you can continue creating patterns and placing pieces'
+    # This press now owns fresh preparation. Do not let an old optional warm-up
+    # failure cover the new run's progress or keep claiming it failed forever.
+    _FIRST_PREPARE = None
     if not _CONTRACT_ENABLED:
         return None
     if _INSTALLING:return 'The runtime is being prepared; please wait'
@@ -466,6 +595,24 @@ def draw(layout, context):
             box.label(text=line, translate=False)
     if _INSTALLING and _REPAIR is None:
         box.label(text='Preparing runtime...',text_ctxt=CTX)
+    checking = _REPAIR is not None and _REPAIR.state == 'validating'
+    # Preferences and the narrow setup sidebar share these instructions. Their
+    # draw context can name the whole editor rather than this layout's width.
+    width = 30
+    if checking or initial_prepare_state() == 'loading':
+        from .i18n import tx, wrap
+        if checking:
+            for line in wrap(tx('You can close Preferences and start working.'), width):
+                box.label(text=line, translate=False)
+        for message in (EDIT_WHILE_PREPARING, SIMULATION_AFTER_PREPARING):
+            for line in wrap(tx(message), width):
+                box.label(text=line, translate=False)
+    if initial_prepare_state() == 'loading':
+        box.label(text='Preparing compute programs...', text_ctxt=CTX)
+    elif initial_prepare_state() in ('failed', 'gpu_wait'):
+        from .i18n import tx, wrap
+        for line in wrap(tx('Compute preparation is incomplete. It will run when you start simulation.'), width):
+            box.label(text=line, translate=False)
     if _INSTALLING or (_REPAIR is not None and _REPAIR.busy):
         if _REPAIR is not None and _REPAIR.cancellable:box.operator('ac9_cloth.runtime_cancel')
     else:
@@ -548,7 +695,8 @@ def contract_enabled():
 
 
 def register():
-    global _CONTRACT_ENABLED, _VERIFY_PENDING
+    global _CONTRACT_ENABLED, _VERIFY_PENDING, _REGISTERED
+    _REGISTERED = True
     _CONTRACT_ENABLED = contract() is not None
     if _CONTRACT_ENABLED:
         from .solver.runtime_guard import pending_journals
@@ -565,6 +713,17 @@ def register():
 
 
 def unregister():
+    global _REGISTERED, _INSTALL_GENERATION, _FIRST_PREPARE_REQUESTED, _FIRST_PREPARE_REQUESTED_AT
+    _REGISTERED = False
+    _FIRST_PREPARE_REQUESTED = False
+    _FIRST_PREPARE_REQUESTED_AT = None
+    _INSTALL_GENERATION += 1
+    if _PREPARE_REQUEST_TICK is not None and bpy.app.timers.is_registered(_PREPARE_REQUEST_TICK):
+        bpy.app.timers.unregister(_PREPARE_REQUEST_TICK)
+    if _FIRST_PREPARE is not None:
+        _FIRST_PREPARE.cancel()
+    if _FIRST_PREPARE_TICK is not None and bpy.app.timers.is_registered(_FIRST_PREPARE_TICK):
+        bpy.app.timers.unregister(_FIRST_PREPARE_TICK)
     if bpy.app.timers.is_registered(heal_after_load):
         bpy.app.timers.unregister(heal_after_load)
     # Staging writes only the owned scratch directory. The existing timer retains

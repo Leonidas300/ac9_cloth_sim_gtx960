@@ -14,6 +14,9 @@ const SITE = {
   tagline: 'Blender add-on documentation',
   org: 'openfashion-labs',
   repo: 'ac9_cloth_sim',
+  // ページ閲覧の計測サービスのサイトトークン（ページに埋め込まれる公開の値）。
+  // 空なら計測のスクリプトを出さない。cookie を使わず、個人を追跡しない（数字は開発元だけが見る）。
+  analyticsToken: '3d093abd22bb4fbcb8019f54c251d9be',
 };
 
 const repoUrl = `https://github.com/${SITE.org}/${SITE.repo}`;
@@ -60,6 +63,17 @@ const config: Config = {
 
   organizationName: SITE.org,
   projectName: SITE.repo,
+
+  // ページ遷移（History API）ごとにも 1 閲覧として数える（計測側の既定の動き）。
+  scripts: SITE.analyticsToken
+    ? [
+        {
+          src: 'https://static.cloudflareinsights.com/beacon.min.js',
+          type: 'module',
+          'data-cf-beacon': JSON.stringify({token: SITE.analyticsToken}),
+        },
+      ]
+    : [],
 
   onBrokenLinks: 'throw',
   markdown: {

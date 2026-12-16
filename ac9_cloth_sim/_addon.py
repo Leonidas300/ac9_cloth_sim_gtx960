@@ -157,6 +157,7 @@ from . import view_show as _view_show               # noqa: E402
 from . import click_log as _click_log               # noqa: E402
 from . import box_pieces as _box_pieces             # noqa: E402
 from . import toolbar as _toolbar                   # noqa: E402
+from . import say as _say                           # noqa: E402
 from . import seam_tool as _seam_tool               # noqa: E402
 from .core import seam_edit as _seam_edit           # noqa: E402
 from . import seam_edit_tool as _seam_edit_tool     # noqa: E402
@@ -178,6 +179,10 @@ from . import walk_ui as _walk_ui                   # noqa: E402
 from . import dart_ui as _dart_ui                   # noqa: E402
 from . import spread_ui as _spread_ui               # noqa: E402
 from . import blend_ui as _blend_ui                 # noqa: E402
+from . import pin_paint as _pin_paint               # noqa: E402
+from . import pin_gizmo as _pin_gizmo               # noqa: E402
+from . import pin_list as _pin_list                 # noqa: E402
+from . import focus as _focus                       # noqa: E402
 from . import outside as _outside                   # noqa: E402
 from . import placement as _placement               # noqa: E402
 from .core import buttons as _buttons               # noqa: E402
@@ -188,6 +193,7 @@ from . import zipper_view as _zipper_view         # noqa: E402
 from . import button_ui as _button_ui             # noqa: E402
 from . import button_tool as _button_tool         # noqa: E402
 from . import guide_edit as _guide_edit           # noqa: E402
+from . import guide_add as _guide_add             # noqa: E402
 from . import piece_move as _piece_move           # noqa: E402
 from . import garment_mark as _garment_mark       # noqa: E402
 from . import work_screen as _work_screen         # noqa: E402
@@ -212,6 +218,7 @@ from . import properties as _properties             # noqa: E402
 from . import operators as _operators               # noqa: E402
 from . import ui as _ui                             # noqa: E402
 from . import tool_tab as _tool_tab                 # noqa: E402
+from . import manual_links as _manual_links         # noqa: E402
 
 _STAMPS = {}
 
@@ -257,6 +264,7 @@ def register():
     _seam_edit_tool.register()
     _placement.register()
     _guide_edit.register()
+    _guide_add.register()
     _piece_move.register()
     _work_screen.register()
     _dress.register()
@@ -268,12 +276,18 @@ def register():
     _place_check.register()
     _export_retopo.register()
     _mesh_import.register()
+    _manual_links.register()
+    _manual_links.attach((_ui, _tool_tab))   # the help buttons, before the panels are registered
     _ui.register()
     _tool_tab.register()
     _walk_ui.register()
     _dart_ui.register()
     _spread_ui.register()
     _blend_ui.register()
+    _pin_paint.register()
+    _pin_gizmo.register()
+    _pin_list.register()
+    _focus.register()
     _button_ui.register()
     _button_tool.register()
     _measure_tool.register()
@@ -290,13 +304,20 @@ def register():
     _live_key.register()              # after dress: its keymap item reads the add-on preference
     _selection.register()
     _garment_mark.register()          # last: its dot is drawn over the pieces' tints and the seams
+    _say.register()                   # the upper-left lines (next step, caution) over everything
     _latency_trace.register()
 
 
 def unregister():
+    from . import pin_live as _pin_live
+    _pin_live.end(None)
+    _focus.unregister()
+    _pin_list.unregister()
+    _pin_gizmo.unregister()
     from . import icons as _icons      # the icons read for the sidebar and headings
     _icons.unregister()
     _place_targets.unregister()
+    _say.unregister()
     _selection.unregister()
     _live_key.unregister()
     _piece_hide.unregister()
@@ -312,6 +333,7 @@ def unregister():
     _toolbar.unregister()
     _measure_edit.unregister()
     _measure_tool.unregister()
+    _pin_paint.unregister()
     _blend_ui.unregister()
     _button_tool.unregister()
     _button_ui.unregister()
@@ -320,6 +342,7 @@ def unregister():
     _walk_ui.unregister()
     _tool_tab.unregister()
     _ui.unregister()
+    _manual_links.unregister()
     _mesh_import.unregister()
     _export_retopo.unregister()
     _place_check.unregister()
@@ -329,6 +352,7 @@ def unregister():
     _place_fold.unregister()
     _dress.unregister()
     _work_screen.unregister()
+    _guide_add.unregister()
     _guide_edit.unregister()
     _piece_move.unregister()
     _placement.unregister()

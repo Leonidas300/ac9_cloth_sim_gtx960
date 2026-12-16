@@ -33,6 +33,7 @@ NOT_KEPT = (('BOUND_COUPLING', lambda g: bool(g.get('BOUND_COUPLING')), 'one lay
             ('anchor_ke', lambda g: bool(g['cfg'].get('anchor_ke')), 'particles outside the cloth (anchor)'),
             ('seam_paths', lambda g: bool(g['cfg'].get('seam_paths')), 'particles outside the cloth (Pull Round)'),
             ('sym_color', lambda g: bool(g['cfg'].get('sym_color') and g['cfg'].get('mirror_map')), 'mirror coloring'),
+            ('pins', lambda g: bool(g['cfg'].get('pins')), 'particles outside the cloth (pins)'),
             ('ghost_pieces', lambda g: bool(g['cfg'].get('ghost_pieces')), 'two worlds (ghost pieces)'),
             # fold options that read the start shape to set their hinges (test switches): the start shape is not in the key
             ('fold_shape', lambda g: any(g['cfg'].get(k) for k in ('fold_ramp', 'fold_turn', 'fold_profile', 'iron', 'fold_from_drape')),

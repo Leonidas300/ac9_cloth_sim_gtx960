@@ -99,7 +99,7 @@ class BodyPanel(unittest.TestCase):
         names = [c.__name__ for c in ui.CLASSES if getattr(c, 'bl_category', None) and not getattr(c, 'bl_parent_id', None)
                  and 'HIDE_HEADER' not in getattr(c, 'bl_options', set()) and getattr(c, 'bl_region_type', '') == 'UI'
                  and getattr(c, 'bl_space_type', '') == 'VIEW_3D']
-        want = ['AC9_PT_SimMain', 'AC9_PT_SimBody', 'AC9_PT_SimDraft', 'AC9_PT_SimPlacement', 'AC9_PT_SimDiagnosis',
+        want = ['AC9_PT_SimMain', 'AC9_PT_SimBody', 'AC9_PT_SimDraft', 'AC9_PT_SimDiagnosis',
                 'AC9_PT_SimLists']
         self.assertEqual([n for n in names if n in want], want)
         self.assertEqual(measure_tool.AC9_PT_SimMeasure.bl_parent_id, 'AC9_PT_SimBody')

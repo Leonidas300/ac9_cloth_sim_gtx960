@@ -12,8 +12,9 @@ vertex moved by the sewn points' remaining moves, weighted 1/d^2 by the distance
 the sewn points held (out of the body, onto its side of each partner, edges back to length). Stretch is shown in
 Overlays > Stretch and the one line, what is left in the body or through cloth is red; refused only when a triangle
 would be squashed (the solver cannot start). Sewn on, a piece that would be red in Overlays > Stretch (over 1.5, its
-partners far apart) keeps its shape instead: carried near all of them (rigid) and settled, the gap said. The target picker scopes this operation only; it never changes seam states and never
-moves the piece further out (Move Outside, pressed apart).
+partners far apart) keeps its shape instead: carried near all of them (rigid) and settled, the gap said. The target picker scopes this operation only; it never changes seam states.
+Last, the whole piece moves 8 mm outward with its shape kept, as one press of Move Outside (user 2026-12-10: laid
+2 mm on its partner it looked like the same cloth); Simulate closes the seams.
 
 Before: four promises' checks stacked up (shape kept or refused 10/22, settled and red 10/24, moved outside 10/30,
 made whenever it can be simulated 11/02): the stretch was judged before Settle, partners with the fewest stitches
@@ -86,21 +87,24 @@ def _bend_folded(Fl, vi, X, Q):
     return Y
 
 
-def shapes(context, spec, *, preparation=None):
+def shapes(context, spec, *, preparation=None, result=True, prepared=None):
     """(pat, tris, X world mm per piece where it is now) or (None, why): a piece with a placed object as that object
     shows it (hand moves, folds and pairs' mirrors in), else as the dressed garment shows it, else on its guide (user
     2026-10-24: a collar goes onto the dressed collar stand, whatever state the bodice is in; DECISIONS
-    cloth-sim-seam-tools-any-state-settle-2026-10-24)."""
+    cloth-sim-seam-tools-any-state-settle-2026-10-24). result=False: the dressed garment not read (a run from the start
+    places those pieces on their guides). prepared: that prepare's result, read already by the caller in the same
+    operation (born.show: objects_for read it a moment before; 1.6 s on a 14-piece garment, 2026-12-10)."""
     from . import dress as D
     try:
-        res = D.prepare(context, context.scene.ac9_cloth_sim.mesh_size, shapes_only=True, placed_only=True, preparation=preparation)
+        res = prepared if prepared is not None else D.prepare(
+            context, context.scene.ac9_cloth_sim.mesh_size, shapes_only=True, placed_only=True, preparation=preparation)
     except ValueError as exc:
         PB.cancel(preparation)
         return None, str(exc)
     X, took, _ = D._hand_placed(spec, res['pat'], list(res['X']))
     X = D._mirror_hand(X, took, res['pairs'], spec, res['pat']['names'])
     g = D.garment(spec)
-    job = D.job_or_from_mesh(context, g) if D.has_result(g) else None   # the job folder lost: made from the garment
+    job = D.job_or_from_mesh(context, g) if result and D.has_result(g) else None   # the job folder lost: made from the garment
     if job:
         try:
             X, _c = D._from_last_result(job, res['pat'], X, shown=D.shown_shape(context, g),
@@ -125,9 +129,10 @@ def on_garment(spec, names):
 
 
 @PB.prepared_consumer
-def objects_for(context, spec, names, *, preparation=None):
+def objects_for(context, spec, names, *, preparation=None, prepared=None):
     """The placed objects of `names` (and their pairs) made when missing: on a dressed garment those alone, else all
-    of them (as Show Placed does). Returns the spec as stored after."""
+    of them (as Show Placed does). Returns the spec as stored after. prepared: a list the caller passes to get the
+    prepare result read here back (shapes(prepared=...) uses it again), or None."""
     from . import dress as D
     from . import placement as PL
     g = D.garment(spec)
@@ -141,10 +146,14 @@ def objects_for(context, spec, names, *, preparation=None):
             # Edge said "Move by Hand first", user 2026-10-25): these alone made, the others left as they are
             res = D.prepare(context, context.scene.ac9_cloth_sim.mesh_size, shapes_only=True, placed_only=True, preparation=preparation)
             PLV.build(context, spec, res['pat'], res['tris'], res['X'], res['pairs'], only=want - have)
+            if prepared is not None:
+                prepared.append(res)
         return store.get(context)[0]
     if want - have:
         res = D.prepare(context, context.scene.ac9_cloth_sim.mesh_size, shapes_only=True, placed_only=True, preparation=preparation)
         PLV.build(context, spec, res['pat'], res['tris'], res['X'], res['pairs'], only=want | have)
+        if prepared is not None:
+            prepared.append(res)
     return store.get(context)[0]
 
 
@@ -315,7 +324,7 @@ def apply(context, spec, piece, p):
         A[:3, 3] = p['t'] * PLV.MM
         PLV.set_matrix(ob, Matrix((A @ M).tolist()))     # a pair's follower: its leader moves, mirrored
     else:
-        why = write_shape(ob, p['V'], p['T'], p['X'])
+        why = write_shape(ob, p['V'], p['T'], p['X'], spec=spec)
         if why:
             return why
     ob[SEAM_PROP] = json.dumps({'way': p['way'], 'partners': p['partners'], 'dressed': p.get('dressed', [])})
@@ -323,18 +332,30 @@ def apply(context, spec, piece, p):
     return None
 
 
-def write_shape(ob, V, T, Y):
+def write_shape(ob, V, T, Y, *, spec):
     """Write a shape Y (world mm, in the order of the pattern's mesh: flat V, triangles T) into the placed object's
     vertices and their made-at positions (GEN_ATTR). An object made before the pattern was re-meshed (a seam added,
     its vertices no longer the mesh's: 4685 against 4686 in the user's file 10/22, written as they were the Rectangle's
     triangles stretched to 2192 x and the made-at write failed) gets Y through its layout points, as Dress reads it
-    (dress._hand_placed). Returns None, or why nothing was written."""
+    (dress._hand_placed). The origin is then put back on the shape (placed_view.center_control_origins): the gizmo
+    stayed where the object was made, a pocket sewn on with Part to Seam showed it off the pocket (2026-12-08).
+    Every route that writes a placed shape this way (Part to Seam, Lay on Edge, Settle) goes through here.
+    Returns None, or why nothing was written."""
     from . import dress as D
     me = ob.data
     n = len(me.vertices)
     fl, gen = me.attributes.get(PLV.FLAT_ATTR), me.attributes.get(PLV.GEN_ATTR)
     if fl is None or gen is None or len(gen.data) != n or n == 0:
         return tx("{0}'s placed object has lost its layout points: Back to Placed Shape first", ob.get(PLV.PROP))
+    centre = not ob.get(PLV.LEAD_PROP)     # a pair's following side: its leader's frame places it (as build does)
+    if centre:
+        # the origin step reads the piece's saved shapes and refuses two that disagree: ask before writing, so a
+        # refusal leaves the object as it was (Settle has no undo of its own to put the vertices back)
+        try:
+            PLV.before_seam(spec, names={ob[PLV.PROP]})
+            PLV._kept(spec, names={ob[PLV.PROP]})
+        except ValueError as exc:
+            return MSG.render(MSG.exception_message(exc), report=True)
     Fp = np.empty(n * 2)
     fl.data.foreach_get('vector', Fp)
     Fp = Fp.reshape(-1, 2)
@@ -347,6 +368,8 @@ def write_shape(ob, V, T, Y):
     me.vertices.foreach_set('co', co.astype(np.float32).ravel())
     me.attributes[PLV.GEN_ATTR].data.foreach_set('vector', (co + PLV.origin_mm(ob) * PLV.MM).astype(np.float32).ravel())
     me.update()
+    if centre:
+        PLV.center_control_origins(bpy.context, spec, [ob])
     return None
 
 
@@ -426,8 +449,8 @@ def _move_prepared(context, spec, piece, got=None, bvh=None, targets=None, *, pr
     """Fit once from the folded prepared input: carried onto every partner (plan), then settled with its sewn points
     held (place_settle: out of the body, onto its side of each partner by GAP, edges back to length). What is left
     is red and said in the one line; refused only when a triangle would be squashed (the solver cannot start).
-    Moving the piece further out is Move Outside, a separate press (user 2026-11-04: inside this button it moved
-    the piece 10-20 mm off the seams it had just reached)."""
+    Then the whole piece 8 mm outward, rigid (outside.GAP_MM; 2026-11-04 the outside step here moved each point its
+    own way, 10-20 mm off the seams, and was taken out; 2026-12-10 the user asked for this fixed, rigid one)."""
     from . import place_settle as PT
     from . import place_lay as PLY
     from . import placement as PL
@@ -483,6 +506,16 @@ def _move_prepared(context, spec, piece, got=None, bvh=None, targets=None, *, pr
     if PLY._squashed(V, T, Y):
         return PB.refuse(preparation, tx("{0} not moved: triangles would be squashed flat. Move it nearer by hand, or turn the far "
                          "seams Off", piece))
+    # then the whole piece 8 mm outward, its shape kept, as Move Outside does once: laid 2 mm on its partner it
+    # looked like the same cloth (user 2026-12-10); the seams close while simulating
+    from . import outside as OUT
+    Y = Y + OUT.direction(Y, T, bvh, scale=0.001) * OUT.GAP_MM
+    st = np.asarray(got[0]['stitch'])
+    rows = [(int(r[1]), int(r[2]), int(r[3])) for r in st if r[0] == i and names[int(r[2])] in p['partners']] + \
+           [(int(r[3]), int(r[0]), int(r[1])) for r in st if r[2] == i and names[int(r[0])] in p['partners']]
+    if rows:
+        g = np.array([np.linalg.norm(Y[a] - xs[j][b]) for a, j, b in rows])
+        p = dict(p, gap=[float(np.median(g)), float(np.percentile(g, 99))])
     # crossings: a triangle with a sewn vertex lies on its partner's edge (gap 0) and touches it, which is not a
     # crossing (20 of 24 on a shirt's collar stand); it counts against every other cloth
     rest = [(xs[j], got[1][j]) for j in range(len(names)) if names[j] not in (piece, twin) + tuple(p['partners'])]

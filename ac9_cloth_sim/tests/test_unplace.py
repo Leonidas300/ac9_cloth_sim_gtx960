@@ -97,8 +97,64 @@ class Unplace(unittest.TestCase):
         PV.drop(self.sp)
         self.assertIn('P',PV._kept(self.sp));self.execute('P')
         self.assertNotIn('P',PV._kept(self.spec()));self.assertNotIn('P',PV.before_seam(self.spec()))
-    def test_no_selection_is_noop(self):
+    def test_no_selection_returns_every_piece(self):
+        # nothing selected: every piece in 3D (user 2026-12-08), as Back to Adjusted Shape and Back to Flat
+        self.assertEqual(self.execute(),{'FINISHED'});self.assertEqual(self.spec()['placement'],{})
+        self.assertEqual({n:v['source'] for n,v in DS.snapshot(self.spec()).items()},dict.fromkeys('PQR','none'))
+    def test_no_selection_asks_first(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        ask=Mock(return_value={'RUNNING_MODAL'})
+        class Ctx:
+            window_manager=SimpleNamespace(invoke_confirm=ask)
+            def __getattr__(self,k):return getattr(bpy.context,k)
+        self.select()
+        op=SimpleNamespace(report=Mock(),execute=Mock(return_value={'FINISHED'}),_names=PL.AC9_OT_SimUnplace._names,_with_pairs=PL.AC9_OT_SimUnplace._with_pairs,_returning=PL.AC9_OT_SimUnplace._returning,as_pointer=lambda:0)
+        self.assertEqual(PL.AC9_OT_SimUnplace.invoke(op,Ctx(),SimpleNamespace()),{'RUNNING_MODAL'})
+        ask.assert_called_once();op.execute.assert_not_called()
+        self.assertIn('3',ask.call_args.kwargs['message']);self.assertEqual(self.spec(),self.sp)
+    def test_question_counts_an_off_twin_that_returns_too(self):
+        """An Off twin returns with its linked piece: the question's count says so (it was one short)."""
+        q=self.sp['placement']['Q']
+        self.twin();S.set_piece_state(self.sp['pieces'][1],'off_all');self.sp['placement'].pop('Q');ST.put(bpy.context,self.sp)
+        self.assertEqual(PL.AC9_OT_SimUnplace._with_pairs(self.spec(),PL.AC9_OT_SimUnplace._names(bpy.context,self.spec())),{'P','Q','R'})
+        self.assertEqual(PL.AC9_OT_SimUnplace._with_pairs(self.spec(),{'R'}),{'R'})
+        U=PL.AC9_OT_SimUnplace;sp=self.spec()
+        self.assertEqual(U._returning(sp,U._with_pairs(sp,{'P','R'})),{'P','R'})     # Q never placed: not counted
+        self.sp['placement']['Q']=q;ST.put(bpy.context,self.sp)                      # Q keeps its own record
+        sp=self.spec();self.assertEqual(U._returning(sp,U._with_pairs(sp,{'P','R'})),{'P','Q','R'})
+    def test_nothing_placed_refuses(self):
+        self.sp['placement']={};ST.put(bpy.context,self.sp)
         self.assertEqual(self.execute(),{'CANCELLED'});self.assertEqual(self.spec(),self.sp)
+    def counts(self):
+        sp=self.spec();snap=DS.snapshot(sp)
+        return dict(placement=len(sp['placement']),placed_objects=len(PV.objects(sp)),reset=len(D.reset_pieces(self.g)),
+                    result=sum(v['source']=='result' for v in snap.values()),none=sum(v['source']=='none' for v in snap.values()))
+    def test_unplace_all_then_place_one_keeps_the_others_unplaced(self):
+        """The user's case 2026-12-08 (14 pieces there): every piece back to unplaced, then one placed again with the
+        Place confirm (place_candidate.commit) brought every other piece back in its result shape."""
+        from ac9_cloth_sim import place_candidate as PC
+        self.assertEqual(self.counts(),dict(placement=3,placed_objects=0,reset=0,result=3,none=0))
+        self.assertEqual(self.execute('P','Q','R'),{'FINISHED'})
+        self.assertEqual(self.counts(),dict(placement=0,placed_objects=0,reset=3,result=0,none=3))
+        sp=self.spec();sp['placement']['P']=self.sp['placement']['P'];ST.put(bpy.context,sp)
+        PC.commit(bpy.context,PC.build(bpy.context,self.spec(),['P']))
+        self.assertEqual(self.counts(),dict(placement=1,placed_objects=1,reset=3,result=0,none=2))
+        snap=DS.snapshot(self.spec())
+        self.assertEqual({n:v['source'] for n,v in snap.items()},{'P':'placed','Q':'none','R':'none'})
+        self.assertEqual(DS.hidden_result(self.spec(),self.g),{'P','Q','R'})
+    def test_unplaced_piece_is_not_drawn_from_its_result_whatever_the_mark(self):
+        # one record for "unplaced": the placement after twins, as a simulation reads it (core/prepare_plan)
+        sp=copy.deepcopy(self.sp);sp['placement'].pop('Q')
+        v=DS.plan(sp,result={'P','Q','R'},placed=(),reset=())
+        self.assertEqual({n:x['source'] for n,x in v.items()},{'P':'result','Q':'none','R':'result'})
+        self.assertEqual(DS.plan(sp,result={'P','Q','R'},placed={'Q'},reset=())['Q']['source'],'placed')
+        # a linked twin follows its placed piece: not unplaced
+        self.twin();sp=copy.deepcopy(self.sp);sp['placement'].pop('Q')
+        self.assertEqual(DS.plan(sp,result={'P','Q','R'})['Q']['source'],'result')
+        self.assertEqual(S.placed_after_twins(sp),set(S.mirror_twins(sp)[0]))
+        sp['placement'].pop('P');self.assertEqual(S.placed_after_twins(sp),set(S.mirror_twins(sp)[0]),)
+        self.assertEqual(DS.plan(sp,result={'P','Q','R'})['Q']['source'],'none')
     def test_failure_restores_placement_mesh_basis(self):
         PV.build(bpy.context,self.sp,self.pat,self.tris,self.X,[])
         co=self.co().copy();basis=CB.basis(self.g);self.select('P')

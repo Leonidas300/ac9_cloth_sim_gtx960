@@ -15,7 +15,7 @@ class ShapeSync(unittest.TestCase):
 
     def tearDown(self):self.wake.stop()
 
-    def reset(self, mode='plain', two=False):
+    def reset(self, mode='plain', two=False, z=100.):
         for ob in list(bpy.data.objects):bpy.data.objects.remove(ob,do_unlink=True)
         for text in list(bpy.data.texts):bpy.data.texts.remove(text)
         ST.invalidate();DT.drop_pending(bpy.context)
@@ -24,11 +24,11 @@ class ShapeSync(unittest.TestCase):
         for n,x in [('P',0)]+([('Q',150)] if two else []):
             D.add_polygon(self.sp,[[x,0],[x+100,0],[x+100,80],[x,80]],name=n)
             self.ids[n]=D.add_internal(self.sp,n,[[x+100,70],[x,70]],mirror=False)
-            self.sp['placement'][n]=dict(guide='flat',anchor=[0,0],flat=dict(o=[0,0,100],R=np.eye(3).tolist()))
+            self.sp['placement'][n]=dict(guide='flat',anchor=[0,0],flat=dict(o=[0,0,z],R=np.eye(3).tolist()))
         ST.new_text(bpy.context,self.sp['name']);ST.write(bpy.context,self.sp,keep=True)
         PAT.rebuild(bpy.context,*ST.get(bpy.context))
         pat,_=PB.build(self.sp,10);tris,bad=DR.triangulate(pat);self.assertFalse(bad)
-        X=[np.c_[pat[f'V{i}'],np.full(len(pat[f'V{i}']),100.)] for i in range(len(pat['names']))]
+        X=[np.c_[pat[f'V{i}'],np.full(len(pat[f'V{i}']),z)] for i in range(len(pat['names']))]
         for i,t in enumerate(tris):self.assertTrue((np.linalg.norm(np.cross(X[i][t[:,1]]-X[i][t[:,0]],X[i][t[:,2]]-X[i][t[:,0]]),axis=1)>1e-8).all())
         PV.build(bpy.context,self.sp,pat,tris,X,[])
         ob=PV.objects(self.sp)['P']
@@ -165,6 +165,70 @@ class ShapeSync(unittest.TestCase):
         self.assertEqual(PF.folded(q)[0]['deg'],60.)
         self.assertTrue(bpy.context.scene.ac9_cloth_sim.sync_pending)
 
+    def test_fold_puts_the_origin_on_the_folded_shape(self):
+        """The gizmo stays on a folded piece (user 2026-12-08): the origin follows the fold, also from the Tool tab's
+        Fold field, whose setter must not install another mesh (no undo step of its own); unfolded, the piece is back
+        where it was."""
+        lid=self.ids['P'];ob=PV.objects(ST.get(bpy.context)[0])['P']
+        W0=PV._world_co(ob)
+        def on_shape(ob):
+            bpy.context.view_layer.update();W=PV._world_co(ob)
+            self.assertLess(np.linalg.norm(np.array(ob.matrix_world.translation)-W.mean(0))*1000.,.01)
+            return W
+        self.assertTrue(PF.set_turn_side(bpy.context,'P',lid,90,'A')[0])
+        ob=PV.objects(ST.get(bpy.context)[0])['P'];W=on_shape(ob)
+        self.assertGreater(float(np.ptp(W[:,2]))*1000.,5.)                      # folded up, not flat
+        uid=ob.data.session_uid
+        with patch.object(DT,'selected_internal',return_value=('P',lid)):
+            DT._fold_set(None,45.)
+        ob=PV.objects(ST.get(bpy.context)[0])['P'];on_shape(ob)
+        self.assertEqual(ob.data.session_uid,uid)                               # moved in place, no mesh swapped
+        self.assertEqual(PF.folded(ob)[0]['deg'],45.)
+        with patch.object(DT,'selected_internal',return_value=('P',lid)):
+            DT._fold_set(None,0.)
+        ob=PV.objects(ST.get(bpy.context)[0])['P'];W=on_shape(ob)
+        np.testing.assert_allclose(W*1000.,W0*1000.,atol=.01)
+
+    def test_fold_on_a_piece_turned_by_hand_keeps_its_turn(self):
+        """A placed piece turned by hand (Whole Pieces' gizmo or R) then folded: the turn stays what it was (pose_of),
+        the gizmo goes on the folded shape, and laid flat again the piece is where it was turned to."""
+        from mathutils import Matrix
+        lid=self.ids['P'];ob=PV.objects(ST.get(bpy.context)[0])['P']
+        ob.matrix_world=ob.matrix_world@Matrix.Rotation(np.radians(30.),4,'Z')@Matrix.Rotation(np.radians(20.),4,'X')
+        bpy.context.view_layer.update()
+        turn=PV.pose_of(ob);W0=PV._world_co(ob)
+        self.assertIsNotNone(turn)
+        self.assertTrue(PF.set_turn_side(bpy.context,'P',lid,90,'A')[0])
+        ob=PV.objects(ST.get(bpy.context)[0])['P'];bpy.context.view_layer.update();W=PV._world_co(ob)
+        self.assertLess(np.linalg.norm(np.array(ob.matrix_world.translation)-W.mean(0))*1000.,.01)
+        got=PV.pose_of(ob)
+        np.testing.assert_allclose(got['loc'],turn['loc'],atol=1e-3);np.testing.assert_allclose(got['rot'],turn['rot'],atol=1e-4)
+        with patch.object(DT,'selected_internal',return_value=('P',lid)):
+            DT._fold_set(None,0.)
+        ob=PV.objects(ST.get(bpy.context)[0])['P'];bpy.context.view_layer.update()
+        np.testing.assert_allclose(PV._world_co(ob)*1000.,W0*1000.,atol=.01)
+        got=PV.pose_of(ob)
+        np.testing.assert_allclose(got['loc'],turn['loc'],atol=1e-3);np.testing.assert_allclose(got['rot'],turn['rot'],atol=1e-4)
+
+    def test_fold_slider_does_not_add_up_to_a_hand_move(self):
+        """The Fold field dragged back and forth on a piece high up: the origin moved in place at every step must not
+        add float rounding up into a move by hand (pose_of: 1e-3 mm) on a piece nobody moved."""
+        from mathutils import Matrix
+        def drift(ob):                          # pose_of's location before its threshold (mm)
+            shift=np.asarray(ob.get(PV.ORIGIN_SHIFT_PROP,(0,0,0)),float)
+            loc=np.array((ob.matrix_world@Matrix.Translation((-shift).tolist())).translation)*1000.
+            return float(np.abs(loc-(PV.origin_mm(ob)-shift*1000.)).max())
+        lid=self.ids['P']
+        self.assertTrue(PF.set_turn_side(bpy.context,'P',lid,30,'A')[0])
+        seen=[]
+        with patch.object(DT,'selected_internal',return_value=('P',lid)):
+            for k in range(1,601):
+                DT._fold_set(None,60. if k%2 else 30.)
+                if k in (10,600):seen.append(drift(PV.objects(ST.get(bpy.context)[0])['P']))
+        # it grew 9e-6 -> 1e-4 mm over these steps when the pose records added the shift asked for, not the one taken
+        self.assertLess(seen[1]-seen[0],1e-5,seen)
+        self.assertIsNone(PV.pose_of(PV.objects(ST.get(bpy.context)[0])['P']))
+
     def test_partial_line_keeps_simulation_angle_and_does_not_block_start(self):
         old=ST.get(bpy.context)[0];new=copy.deepcopy(old)
         lid=D.add_internal(new,'P',[[20,40],[80,40]],mirror=False)
@@ -244,6 +308,30 @@ class ShapeSync(unittest.TestCase):
         self.assertTrue(bpy.context.scene.ac9_cloth_sim.sync_pending)
         np.testing.assert_array_equal(PV.hand_shape(PV.objects(self.sp)['P'])[2],before)
 
+    def test_a_cut_shows_in_3d_at_once_with_3d_follows_edits_off(self):
+        # user 2026-12-10: a cut (and an extension) shows in 3D at once, as a copied piece does; point edits wait
+        import tempfile
+        from pathlib import Path
+        from ac9_cloth_sim import result_reference as RR, control_basis as CB, display_state as DS
+        self.reset('vertex_edited')
+        ctx = bpy.context
+        self.assertFalse(ctx.scene.ac9_cloth_sim.follow_edits)
+        v, triangles, xyz = PV.hand_shape(PV.objects(self.sp)['P'])
+        pieces = np.zeros(len(triangles), int)
+        pat, _ = PB.build(self.sp, 10)
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
+            job = str(Path(directory) / 'start')
+            RR.write_result(job, 'carried', ['P'], [0], triangles, pieces, v, xyz, S.dumps(self.sp), pattern=pat)
+            g = DR.garment_object(ctx, DR.garment_name(self.sp), v, triangles, pieces, xyz, ['P'],
+                                  editing_basis={'P':CB.RESULT})
+            g['ac9_job'] = job
+            PV.remove(['P'], self.sp)
+            self.assertEqual(bpy.ops.ac9_cloth_sim.cut_line('EXEC_DEFAULT', True, piece='P', line=self.ids['P']), {'FINISHED'})
+            sp = ST.get(ctx)[0]
+            child, = set(S.piece_index(sp)) - {'P'}
+            self.assertFalse(ctx.scene.ac9_cloth_sim.sync_pending)
+            self.assertEqual(DS.result_names(DR.garment(sp)), {'P', child})
+
     def test_reopened_split_transfers_all_result_children_or_keeps_the_previous_mesh(self):
         import tempfile
         from pathlib import Path
@@ -261,7 +349,10 @@ class ShapeSync(unittest.TestCase):
                                   editing_basis={'P':CB.RESULT})
             g['ac9_job'] = job
             PV.remove(['P'], self.sp)
-            self.assertEqual(bpy.ops.ac9_cloth_sim.cut_line('EXEC_DEFAULT', True, piece='P', line=self.ids['P']), {'FINISHED'})
+            # a cut goes to the 3D at once (2026-12-10); here it waits, as when that update did not go through
+            with patch.object(DT, 'sync_3d', return_value=''):
+                self.assertEqual(bpy.ops.ac9_cloth_sim.cut_line('EXEC_DEFAULT', True, piece='P', line=self.ids['P']), {'FINISHED'})
+            self.assertTrue(ctx.scene.ac9_cloth_sim.sync_pending)
             name = str(Path(directory) / 'split.blend')
             bpy.ops.wm.save_as_mainfile(filepath=name)
             bpy.ops.wm.open_mainfile(filepath=name)
