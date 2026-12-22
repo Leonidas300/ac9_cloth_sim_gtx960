@@ -69,6 +69,40 @@ def epoch(id_):
     """The epoch the object's or mesh's geometry last changed in (0: not since the handler started)."""
     return _mesh_epochs.get(id_.session_uid, 0)
 
+
+_contents = {}
+
+
+def mesh_contents(ob):
+    """(a key of what the garment's mesh is made of, whether it has polygons over 3 corners): its counts, corners,
+    polygon sizes, each polygon's piece and the UV -- not where its vertices are. A simulation's frame moves the
+    vertices alone and yet reports the geometry as updated: what is read from the connectivity (the seams' vertices,
+    the pieces' triangles and rims) was made again for each frame shown, most of a redraw on a fine garment. Read
+    again after a reported update, in bulk."""
+    me = ob.data
+    owner = (ob.session_uid, me.session_uid, len(me.vertices), len(me.polygons), len(me.loops),
+             epoch(ob), epoch(me), _generation[0])
+    if watching() and _contents.get('owner') == owner:
+        return _contents['key'], _contents['ngons']
+    loops = np.empty(len(me.loops), np.int32)
+    sizes = np.empty(len(me.polygons), np.int32)
+    me.loops.foreach_get('vertex_index', loops)
+    me.polygons.foreach_get('loop_total', sizes)
+    parts = [loops, sizes]
+    pa = me.attributes.get('ac9_piece')
+    if pa is not None and pa.data_type == 'INT':
+        parts.append(np.empty(len(pa.data), np.int32))
+        pa.data.foreach_get('value', parts[-1])
+    uv = me.uv_layers.get('UVMap')
+    if uv is not None:
+        parts.append(np.empty(len(uv.data) * 2, np.float32))
+        uv.data.foreach_get('uv', parts[-1])
+    key = (ob.session_uid, me.session_uid, len(me.vertices), pa.domain if pa is not None else None, uv is not None,
+           tuple(hash(p.tobytes()) for p in parts))
+    _contents.update(owner=owner, key=key, ngons=bool((sizes > 3).any()))
+    return key, _contents['ngons']
+
+
 RUNG_MM = 10.0       # one rung about every 10 mm of seam (a ladder, not a wall)
 LIFT_MM = 5.0        # 3D seam lines drawn this much towards the eye, so the cloth they lie on does not hide them
 #   (a tint on the cloth itself lost the depth test at 0.3 mm and showed at 3 mm, KNOWLEDGE reference_post_view_tint_depth)
@@ -581,6 +615,7 @@ def _display_layouts(job, ob, spec, flat, ranges, source):
     from . import blend_record as BR
     from .core.display_layout import LayoutMap
     from .core.pattern_build import dist_to_ring, dist_to_segments
+    from .core.tri_locate import rim_edges
     texts = []
     if source == 'job' and job:
         try:
@@ -616,9 +651,7 @@ def _display_layouts(job, ob, spec, flat, ranges, source):
             T = _garment_tris(ob, lo, hi)
             if not len(T):
                 continue
-            E = np.sort(np.vstack([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]]), axis=1)
-            E, counts = np.unique(E, axis=0, return_counts=True)
-            E = E[counts == 1]
+            E = rim_edges(T)
             if not len(E):
                 continue
             V = flat[lo:hi]
@@ -904,8 +937,8 @@ def _garment_segments(job, spec, n_verts, outlines=None, ob=None):
         generation = tuple(generation)
     except OSError:
         generation = None
-    owner_key = ((ob.as_pointer(), ob.data.as_pointer(),
-                  epoch(ob.data), _generation[0], str(ob.get('ac9_piece_names', '')),
+    contents = mesh_contents(ob) if ob is not None else None
+    owner_key = ((contents[0], epoch(ob.data) if contents[1] else None, _generation[0], str(ob.get('ac9_piece_names', '')),
                   float(bpy.context.scene.ac9_cloth_sim.mesh_size), str(ob.get('ac9_job_generation', '')))
                  if ob is not None else None)
     key = (job, store._cache['key'], n_verts, generation, owner_key)
@@ -1262,7 +1295,7 @@ def _garment_tris(ob, lo, hi):
         if lo == 0 and hi == len(me.vertices):
             return T
         return T[(T >= lo).all(1) & (T < hi).all(1)] - lo
-    connectivity, ngons = PLV._connectivity_key(me)
+    connectivity, ngons = mesh_contents(ob)
     co_key = None
     if ngons:
         coordinates = np.empty(len(me.vertices) * 3, np.float32)
@@ -1299,31 +1332,11 @@ def _bind(Q, F, T, k=16):
     """(vertex ids (n, 3), weights (n, 3)) of flat points Q in the flat triangles (F, T): the containing or nearest
     triangle among the k with the nearest centers, weights clamped -- dress._bary_map's rule, kept so it is applied
     to each frame's positions without searching again."""
-    from mathutils.kdtree import KDTree
-    Q = np.asarray(Q, np.float64)
-    A, B, C = F[T[:, 0]], F[T[:, 1]], F[T[:, 2]]
-    cen = (A + B + C) / 3.0
-    k = min(k, len(T))
-    tree = KDTree(len(T))
-    for t, c in enumerate(cen):
-        tree.insert((float(c[0]), float(c[1]), 0.0), t)
-    tree.balance()
-    cand = np.array([[i for _co, i, _d in tree.find_n((float(q[0]), float(q[1]), 0.0), k)] for q in Q], np.int64)
-    a, v0, v1 = A[cand], B[cand] - A[cand], C[cand] - A[cand]
-    v2 = Q[:, None, :] - a
-    d00 = (v0 * v0).sum(-1); d01 = (v0 * v1).sum(-1); d11 = (v1 * v1).sum(-1)
-    d20 = (v2 * v0).sum(-1); d21 = (v2 * v1).sum(-1)
-    den = d00 * d11 - d01 * d01
-    with np.errstate(divide='ignore', invalid='ignore'):
-        v = (d11 * d20 - d01 * d21) / den
-        w = (d00 * d21 - d01 * d20) / den
-    u = 1 - v - w
-    worst = np.nan_to_num(np.minimum(np.minimum(u, v), w), nan=-np.inf)
-    j = np.argmax(worst, 1)
-    r = np.arange(len(Q))
-    W = np.clip(np.stack([u[r, j], v[r, j], w[r, j]], 1), 0, 1)
+    from .core.tri_locate import locate
+    t, W, _worst = locate(Q, F, T, k)
+    W = np.clip(W, 0, 1)
     W /= np.maximum(W.sum(1, keepdims=True), 1e-12)
-    return T[cand[r, j]], W
+    return T[t], W
 
 
 def _lines_to_3d(context, spec, outlines, name, Qs, garment, sh, memo):

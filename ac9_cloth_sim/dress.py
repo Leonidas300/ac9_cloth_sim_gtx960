@@ -29,7 +29,6 @@ import bpy
 import numpy as np
 from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
-from mathutils.kdtree import KDTree
 from mathutils.geometry import delaunay_2d_cdt
 
 from . import button_view as BV
@@ -870,14 +869,18 @@ def _clearance(bvh, X_mm, skip=None):
 
 
 def _clearance_now(bvh, X_mm, skip):
-    out = np.empty(len(X_mm))
-    for k, p in enumerate(X_mm * 0.001):
-        loc, nrm, fi, d = bvh.find_nearest(Vector(p))
-        if loc is None or (skip is not None and skip[fi]):
-            out[k] = 1e9
-            continue
-        s = (Vector(p) - loc).dot(nrm)
-        out[k] = d * 1000.0 * (1 if s >= 0 else -1)
+    # one query per point, the arithmetic on arrays: the sums are Vector's own (32-bit coordinates, a 64-bit dot)
+    X = np.asarray(X_mm) * 0.001
+    find = bvh.find_nearest
+    hits = [find(p) for p in X.tolist()]
+    out = np.full(len(X), 1e9)
+    on = [k for k, h in enumerate(hits) if h[0] is not None and (skip is None or not skip[h[2]])]
+    if on:
+        P = X[on].astype(np.float32)
+        loc = np.array([hits[k][0][:] for k in on], np.float32)
+        nrm = np.array([hits[k][1][:] for k in on], np.float64)
+        s = ((P - loc).astype(np.float64) * nrm).sum(1)
+        out[on] = np.array([hits[k][3] for k in on]) * 1000.0 * np.where(s >= 0, 1, -1)
     return out
 
 
@@ -1838,33 +1841,13 @@ def _bary_map(Q, Vr, T, Xr, k=16, extend=False):
     (core/transfer.bind; DECISIONS cloth-sim-pattern-edit-carry-2026-10-03). Clamped, the cloth added outside a
     placed object moved by hand was pressed onto its edge: zero-area triangles, which the solver drops and then
     stops on (stage 1 failed). Points inside are the same either way."""
-    Q = np.asarray(Q, np.float64)
-    A, B, C = Vr[T[:, 0]], Vr[T[:, 1]], Vr[T[:, 2]]
-    cen = (A + B + C) / 3.0
-    k = min(k, len(T))
-    tree = KDTree(len(T))
-    for t, c in enumerate(cen):
-        tree.insert((float(c[0]), float(c[1]), 0.0), t)
-    tree.balance()
-    cand = np.array([[i for _co, i, _d in tree.find_n((float(q[0]), float(q[1]), 0.0), k)] for q in Q], np.int64)
-    a, v0, v1 = A[cand], B[cand] - A[cand], C[cand] - A[cand]
-    v2 = Q[:, None, :] - a
-    d00 = (v0 * v0).sum(-1); d01 = (v0 * v1).sum(-1); d11 = (v1 * v1).sum(-1)
-    d20 = (v2 * v0).sum(-1); d21 = (v2 * v1).sum(-1)
-    den = d00 * d11 - d01 * d01
-    with np.errstate(divide='ignore', invalid='ignore'):
-        v = (d11 * d20 - d01 * d21) / den
-        w = (d00 * d21 - d01 * d20) / den
-    u = 1 - v - w
-    worst = np.nan_to_num(np.minimum(np.minimum(u, v), w), nan=-np.inf)
-    j = np.argmax(worst, 1)                        # inside, or the least outside
-    r = np.arange(len(Q))
-    W = np.clip(np.stack([u[r, j], v[r, j], w[r, j]], 1), 0, 1)
+    from .core.tri_locate import locate
+    t, W0, worst = locate(Q, Vr, T, k)             # inside, or the least outside
+    W = np.clip(W0, 0, 1)
     W /= W.sum(1, keepdims=True)
     if extend:
-        out_ = worst[r, j] < -1e-9
-        W[out_] = np.stack([u[r, j], v[r, j], w[r, j]], 1)[out_]
-    t = cand[r, j]
+        out_ = worst < -1e-9
+        W[out_] = W0[out_]
     return W[:, 0:1] * Xr[T[t, 0]] + W[:, 1:2] * Xr[T[t, 1]] + W[:, 2:3] * Xr[T[t, 2]]
 
 
@@ -7221,8 +7204,14 @@ class AC9_OT_SimDress(bpy.types.Operator):
                 MSG.set_status(context.scene.ac9_cloth_sim, MSG.message("stopped: {0}", exc))
                 self.report({'ERROR'}, MSG.current_message(context.scene.ac9_cloth_sim))
                 return self._end(context, {'CANCELLED'})
-            for a in context.screen.areas:
-                a.tag_redraw()
+            # drawn when there is something new to see, else 4 times a second: the timer runs 20 times a second, and
+            # every area drawn again each time took the graphics card (and the processor) from the solver
+            now = time.monotonic()
+            seen = (getattr(self, '_live_mt', None), self.k, self.proc is None)
+            if seen != getattr(self, '_drawn', None) or now - getattr(self, '_drawn_t', -1e9) >= 0.25:
+                self._drawn, self._drawn_t = seen, now
+                for a in context.screen.areas:
+                    a.tag_redraw()
             if self.proc is None and not getattr(self, '_deferred_start', None):
                 return self._end(context, {'CANCELLED'} if self.failed else {'FINISHED'})
         return {'PASS_THROUGH'}

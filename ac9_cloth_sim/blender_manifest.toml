@@ -3,7 +3,7 @@ schema_version = "1.0.0"
 id = "ac9_cloth_sim"
 version = "0.7.0"
 name = "AC9 Cloth Sim"
-tagline = "Sew garment patterns and drape them on avatars in Blender"
+tagline = "Unofficial Linux build, sew patterns and drape them"
 maintainer = "AC9 <cg-tech@omnisinc.co>"
 type = "add-on"
 website = "https://openfashion-labs.github.io/ac9_cloth_sim/"
@@ -14,12 +14,12 @@ license = ["SPDX:GPL-3.0-or-later"]
 
 tags = ["Physics", "Modeling"]
 
-# windows-x64 only: the solver needs NVIDIA Warp (CUDA). The wheels are not in the repository (warp-lang is about
+# Unofficial Linux port (2026-12-22), linux-x64 only. Upstream is windows-x64 only: the solver needs NVIDIA Warp (CUDA). The wheels are not in the repository (warp-lang is about
 # 150 MB); .github/workflows/release.yml downloads these exact files from PyPI, checks their sha256 and builds.
-platforms = ["windows-x64"]
+platforms = ["linux-x64"]
 wheels = [
   "./wheels/newton-1.6.0-py3-none-any.whl",
-  "./wheels/warp_lang-1.17.0-py3-none-win_amd64.whl",
+  "./wheels/warp_lang-1.17.0-py3-none-manylinux_2_28_x86_64.whl",
 ]
 copyright = [
   "2026 OpenFashion (AC9)",

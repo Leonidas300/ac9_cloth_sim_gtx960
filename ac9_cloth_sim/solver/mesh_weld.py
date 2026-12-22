@@ -27,7 +27,12 @@ def weld_index(co, tol=TOL_MM):
     groups = []
     for shift in (0.0, 0.5):
         key = np.floor(co / tol + shift).astype(np.int64)
-        _, inv = np.unique(key, axis=0, return_inverse=True)
+        key -= key.min(0)
+        size = [int(k) + 1 for k in key.max(0)]
+        if size[0] * size[1] * size[2] < 2 ** 62:         # a cell as one number: many times faster than sorting rows
+            _, inv = np.unique((key[:, 0] * size[1] + key[:, 1]) * size[2] + key[:, 2], return_inverse=True)
+        else:
+            _, inv = np.unique(key, axis=0, return_inverse=True)
         groups.append(inv.reshape(-1))
     while True:
         before = rep.copy()
@@ -49,9 +54,11 @@ def open_faces(co, tri, tol=TOL_MM):
         return np.zeros(0, bool)
     W = welded_tri(co, tri, tol)[0]
     E = np.sort(np.r_[W[:, [0, 1]], W[:, [1, 2]], W[:, [2, 0]]], 1)
-    u, c = np.unique(E, axis=0, return_counts=True)
-    on = np.zeros(len(co), bool)
-    on[u[c == 1].ravel()] = True
+    n = len(co)
+    u, c = np.unique(E[:, 0] * n + E[:, 1], return_counts=True)
+    u = u[c == 1]
+    on = np.zeros(n, bool)
+    on[u // n] = on[u % n] = True
     return on[W].any(1)
 
 

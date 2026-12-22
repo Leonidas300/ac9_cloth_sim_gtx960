@@ -41,11 +41,28 @@ def topology_key(triangles, count):
     return hashlib.sha256(np.asarray([count], np.int64).tobytes() + t.tobytes()).hexdigest()
 
 
+def mesh_triangles(me):
+    """The mesh's triangles (n, 3) in polygon order, or None when a polygon is not a triangle. Read as one array: a
+    Python tuple per polygon took most of a fine piece's update."""
+    count = np.empty(len(me.polygons), np.int32)
+    me.polygons.foreach_get('loop_total', count)
+    if (count != 3).any():
+        return None
+    t = np.empty(len(count) * 3, np.int32)
+    me.polygons.foreach_get('vertices', t)
+    return t.reshape(-1, 3).astype(np.int64)
+
+
 def mesh_matches(ob, flat, triangles):
     from . import placed_view as PV
-    return (PV.layout_matches(ob, flat) and all(len(p.vertices) == 3 for p in ob.data.polygons)
-            and topology_key([p.vertices[:] for p in ob.data.polygons], len(ob.data.vertices))
-            == topology_key(triangles, len(flat)))
+    if not PV.layout_matches(ob, flat):
+        return False
+    t = mesh_triangles(ob.data)
+    if t is None:
+        return False
+    want = np.asarray(triangles, np.int64).reshape(-1, 3)
+    n = len(ob.data.vertices)
+    return n == len(flat) and (np.array_equal(t, want) or topology_key(t, n) == topology_key(want, n))
 
 
 def stamp_mesh(me, triangles, count):
@@ -53,10 +70,12 @@ def stamp_mesh(me, triangles, count):
 
     Never use this to accept an existing live source: that would certify an unknown edit.
     """
-    if any(len(p.vertices) != 3 for p in me.polygons):
+    t = mesh_triangles(me)
+    if t is None:
         raise ValueError('Material output must contain triangles only')
-    actual = topology_key([p.vertices[:] for p in me.polygons], len(me.vertices))
-    if actual != topology_key(triangles, count):
+    actual = topology_key(t, len(me.vertices))
+    want = np.asarray(triangles, np.int64).reshape(-1, 3)
+    if not (len(me.vertices) == count and np.array_equal(t, want)) and actual != topology_key(want, count):
         raise ValueError('Material output differs from its validated construction')
     me['ac9_material_topology'] = actual
     me['ac9_material_topology_schema'] = 1
@@ -83,7 +102,7 @@ def legacy_topology_proven_mesh(me, name, spec, prepared, *, twin=None, linked=F
         return False
     v = np.empty(len(flat.data)*2);flat.data.foreach_get('vector',v)
     if (not same_layout(v.reshape(-1,2), prepared['pat'][f'V{i}'],atol=CARRY_ATOL)
-            or topology_key([p.vertices[:] for p in me.polygons],len(me.vertices))
+            or (surface := mesh_triangles(me)) is None or topology_key(surface,len(me.vertices))
             != topology_key(prepared['tris'][i],len(prepared['pat'][f'V{i}']))):
         return False
     saved = me.get('ac9_material_topology')
@@ -110,11 +129,10 @@ def read_material_data(me, name, *, expected_vertices=None, matrix=None):
                or len(flat.data) != n or len(gen.data) != n
                or flat.domain != 'POINT' or flat.data_type != 'FLOAT2'
                or gen.domain != 'POINT' or gen.data_type != 'FLOAT_VECTOR'
-               or any(len(p.vertices) != 3 for p in me.polygons))
+               or (t := mesh_triangles(me)) is None)
     if invalid:
         raise MSG.error(SyncError, "{0}: material coordinates or triangles are invalid; previous shape kept", name)
     v = np.empty(n * 2); flat.data.foreach_get('vector', v); v = v.reshape(-1, 2)
-    t = np.asarray([p.vertices[:] for p in me.polygons], np.int64).reshape(-1, 3)
     x = np.empty(n * 3); me.vertices.foreach_get('co', x); x = x.reshape(-1, 3)
     if matrix is not None:
         x = (np.c_[x, np.ones(n)] @ np.asarray(matrix).reshape(4, 4).T)[:, :3]
@@ -122,7 +140,7 @@ def read_material_data(me, name, *, expected_vertices=None, matrix=None):
     generated = np.empty(n * 3); gen.data.foreach_get('vector', generated)
     ab, ac = v[t[:, 1]]-v[t[:, 0]], v[t[:, 2]]-v[t[:, 0]]
     if (not len(t) or not np.isfinite(v).all() or not np.isfinite(x).all() or not np.isfinite(generated).all()
-            or len(np.unique(np.round(v, 6), axis=0)) != n
+            or len(np.unique(np.round(v, 6) @ (1, 1j))) != n
             or (np.abs(ab[:,0]*ac[:,1]-ab[:,1]*ac[:,0]) < 1e-10).any()
             or (np.linalg.norm(np.cross(x[t[:, 1]]-x[t[:, 0]], x[t[:, 2]]-x[t[:, 0]]), axis=1) < 1e-8).any()):
         raise MSG.error(SyncError, "{0}: material coordinates or triangles are invalid; previous shape kept", name)

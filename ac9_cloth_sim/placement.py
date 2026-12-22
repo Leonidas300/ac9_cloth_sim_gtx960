@@ -1112,6 +1112,9 @@ class AC9_OT_SimPlace(bpy.types.Operator):
         if tg['on_selected']:
             PLV.clear_control_hints()
         self.anchors = {pc: piece_anchor(self.outlines[pc]) for pc in sel}
+        # while it moves only the outline is drawn: the search of the body for every vertex is left to the release
+        # (it was most of each mouse move, and grew with a finer mesh and a denser avatar)
+        self._in_body = False
         from . import place_candidate as PC
         participants = with_pairs(self.spec, sel)
         self._operation = dict(spec=self.spec, selected=participants, owner=self._source_owner,
@@ -1309,6 +1312,8 @@ class AC9_OT_SimPlace(bpy.types.Operator):
             lost = shape_kinds(store.get(context)[0], list(new))
             from . import place_candidate as PC
             self._source_owner.require(context)
+            self._in_body = True       # what starts in the body: asked once, for the shape that is kept
+            self._update_candidate(context)
             spec = self._candidate['spec']
             r = PC.commit(context, self._candidate)
             r += [MSG.message("{0}: {1} dropped (placed again)", n, MSG.join(', ', k)) for n, k in sorted(lost.items())]

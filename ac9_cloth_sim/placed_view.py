@@ -1773,30 +1773,8 @@ def same_pose(p, q):
 def _bary_extend(Q, Vr, T, Xr):
     """dress._bary_map, but a point outside the reference piece is carried by its nearest triangle's plane (not
     clamped onto the old outline): a pattern made larger grows on its adjusted shape too (user 2026-10-26)."""
-    from mathutils.kdtree import KDTree
-    Q = np.asarray(Q, np.float64)
-    A, B, C = Vr[T[:, 0]], Vr[T[:, 1]], Vr[T[:, 2]]
-    cen = (A + B + C) / 3.0
-    k = min(16, len(T))
-    tree = KDTree(len(T))
-    for i, c in enumerate(cen):
-        tree.insert((float(c[0]), float(c[1]), 0.0), i)
-    tree.balance()
-    cand = np.array([[i for _co, i, _d in tree.find_n((float(q[0]), float(q[1]), 0.0), k)] for q in Q], np.int64)
-    a, v0, v1 = A[cand], B[cand] - A[cand], C[cand] - A[cand]
-    v2 = Q[:, None, :] - a
-    d00 = (v0 * v0).sum(-1); d01 = (v0 * v1).sum(-1); d11 = (v1 * v1).sum(-1)
-    d20 = (v2 * v0).sum(-1); d21 = (v2 * v1).sum(-1)
-    den = d00 * d11 - d01 * d01
-    with np.errstate(divide='ignore', invalid='ignore'):
-        v = (d11 * d20 - d01 * d21) / den
-        w = (d00 * d21 - d01 * d20) / den
-    u = 1 - v - w
-    worst = np.nan_to_num(np.minimum(np.minimum(u, v), w), nan=-np.inf)
-    j = np.argmax(worst, 1)
-    r = np.arange(len(Q))
-    W = np.stack([u[r, j], v[r, j], w[r, j]], 1)
-    t = cand[r, j]
+    from .core.tri_locate import locate
+    t, W, _worst = locate(Q, Vr, T)
     return W[:, 0:1] * Xr[T[t, 0]] + W[:, 1:2] * Xr[T[t, 1]] + W[:, 2:3] * Xr[T[t, 2]]
 
 
@@ -1812,7 +1790,9 @@ def remesh_candidate(ob, V, T, extend=False, *, material_target=None):
     me.vertices.foreach_get('co', co)
     me.attributes[GEN_ATTR].data.foreach_get('vector', G)
     Fp = Fp.reshape(-1, 2); V = np.asarray(V, float)
-    To = np.array([p.vertices[:] for p in me.polygons], np.int64)
+    To = SS.mesh_triangles(me)
+    if To is None:
+        raise SS._topology_error(ob.get(PROP) or ob.name)
     bm = _bary_extend if extend else D._bary_map
     co2 = SH.carry(V, Fp, To, co.reshape(-1, 3), bm)[0]
     G2 = SH.carry(V, Fp, To, G.reshape(-1, 3), bm)[0]
@@ -2612,7 +2592,9 @@ _layout_bvhs = {}   # (vertices, triangles) -> (layout, triangles, BVHTree): one
 def _layout_bvh(F, T):
     """A BVH of the piece's layout triangles (z = 0), kept while the layout and triangles are the same."""
     from mathutils.bvhtree import BVHTree
-    k = (len(F), len(T))
+    # a mirrored half has its pair's counts: the first point and triangle tell the two apart (each made the other's
+    # tree again on every draw)
+    k = (len(F), len(T), F[0].round(1).tobytes() if len(F) else b'', np.asarray(T[0], np.int64).tobytes())
     c = _layout_bvhs.get(k)
     if c is not None and (c[0] is F or c[0].shape == F.shape and np.allclose(c[0], F, atol=0.01, rtol=0)) \
             and (c[1] is T or np.array_equal(c[1], T)):

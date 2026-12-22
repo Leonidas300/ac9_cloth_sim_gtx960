@@ -109,7 +109,10 @@ def install(*, model, solver, cfg, state, pipe, contacts, dt, frame, output, n_s
     output = Path(output)
     output.mkdir(exist_ok=True)
     import os as _os
-    context.graph_stats = {} if _os.environ.get('AC9_TEST_NO_GRAPH') else install_native_graph(model, solver)   # test switch
+    # Linux port (2026-12-22): no recorded graph for layers on a GPU without memory pools (see newton_vbd.py)
+    no_graph = (not wp.get_device(solver.device).is_mempool_supported
+                and bool(getattr(solver, 'ac9_layer_query_meshes', None)))
+    context.graph_stats = {} if no_graph or _os.environ.get('AC9_TEST_NO_GRAPH') else install_native_graph(model, solver)   # test switch
     try:
         context.flush = install_correction(context, output)
     except BaseException:

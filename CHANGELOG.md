@@ -9,6 +9,22 @@ The version number is the one in `blender_manifest.toml`; each release is tagged
 
 ## [Unreleased]
 
+### Simulation
+
+- **Linux (unofficial)**: the solver's processes are started and ended as one group on Linux, and layered garments run on graphics cards without CUDA memory pools (slower there).
+- **Blender goes first on Linux**: the solver's processes run at a lower priority, so building the compute programs leaves the interface usable.
+
+### Performance
+
+- **Placed pieces no longer hold Blender up on each edit**: making a piece's mesh takes a fraction of the time, with the same result. This was most of the wait at 3D Placement, Update 3D, a new Particle Distance and the first Simulate, and it grew fastest with a small Particle Distance.
+- **Dragging a placed piece**: whether it starts in the body is checked when it is let go, not on every move of the mouse. An avatar with many vertices is read again only when the scene changes.
+- **While Simulate runs**: a new frame no longer makes the seam lines and the pieces' rims again from the pattern, and the screen is drawn only when there is something new to show.
+- **Dense avatars**: the first placement on an avatar with many vertices is faster.
+
+### Fixed
+
+- **A shape carried onto an edited pattern**: a point inside a long thin triangle could be placed by a neighboring triangle instead.
+
 ## [0.7.0] - 2026-12-16
 
 Alpha release. Features and workflows are still in development.

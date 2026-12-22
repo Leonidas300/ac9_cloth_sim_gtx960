@@ -259,6 +259,7 @@ def _placed_lines(spec, outlines, st, sel, shown=None, only=None):
     edited; shown = placed_view.shown), else on its guide (overlay.wrapped_outline). Kept per piece while its shape,
     state and selection stay (a drag redraws every frame)."""
     from . import overlay as OV
+    from .core.tri_locate import rim_edges
     shown = shown or {}
     lines = []
     sk = store._cache['key']
@@ -273,11 +274,8 @@ def _placed_lines(spec, outlines, st, sel, shown=None, only=None):
                 if n in shown:
                     # The outline's authored corners alone form chords across a
                     # wrapped/folded piece. Follow its displayed mesh boundary.
-                    T = np.asarray(shown[n][1])
                     W = np.asarray(shown[n][2])
-                    E = np.sort(np.vstack([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]]), axis=1)
-                    E, counts = np.unique(E, axis=0, return_counts=True)
-                    rims = [item for loop, closed in _loops(E[counts == 1])
+                    rims = [item for loop, closed in _loops(rim_edges(shown[n][1]))
                             for item in _rim(n, st[n], sel, W[loop], closed, in3d=True)]
                 else:
                     P = OV.wrapped_outline(spec, outlines, n)
@@ -323,26 +321,23 @@ def _garment_topo(ob, job):
         return _topo['pieces']
     names = json.loads(names_json)
     pa = me.attributes.get('ac9_piece')
-    loops = np.empty(len(me.loops), np.int32)
-    sizes = np.empty(len(me.polygons), np.int32)
-    me.loops.foreach_get('vertex_index', loops)
-    me.polygons.foreach_get('loop_total', sizes)
-    fpc = np.empty(len(me.polygons), np.int64) if pa is not None else np.zeros(0, np.int64)
-    if pa is not None:
-        pa.data.foreach_get('value', fpc)
+    contents, ngons = overlay.mesh_contents(ob)
     # Connectivity, ownership, and n-gon triangulation may change without changing any counts.
     coordinates = None
-    if (sizes > 3).any():
+    if ngons:
         co = np.empty(len(me.vertices) * 3, np.float32)
         me.vertices.foreach_get('co', co)
         coordinates = co.tobytes()
     key = (job, int(ob.session_uid), int(me.session_uid), len(me.vertices), tuple(names),
-           loops.tobytes(), sizes.tobytes(), fpc.tobytes(), coordinates)
+           contents, coordinates)
     if _topo['key'] == key:
         _topo['owner'] = owner
         return _topo['pieces']
+    from .core.tri_locate import rim_edges
     pieces = {}
     if names and pa is not None:
+        fpc = np.empty(len(me.polygons), np.int64)
+        pa.data.foreach_get('value', fpc)
         me.calc_loop_triangles()
         tri = np.empty(len(me.loop_triangles) * 3, np.int64)
         me.loop_triangles.foreach_get('vertices', tri)
@@ -354,9 +349,7 @@ def _garment_topo(ob, job):
             T = tri[tp == i]
             if not len(T):
                 continue
-            E = np.sort(np.concatenate([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]]), axis=1)
-            u, c = np.unique(E, axis=0, return_counts=True)
-            pieces[n] = {'tri': T, 'loops': _loops(u[c == 1])}
+            pieces[n] = {'tri': T, 'loops': _loops(rim_edges(T))}
     _topo.update(key=key, owner=owner, pieces=pieces, generation=_topo.get('generation', 0) + 1)
     return pieces
 

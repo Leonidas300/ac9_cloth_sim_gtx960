@@ -148,6 +148,9 @@ def start(context, generation):
                 '--python-exit-code','1','--python',str(Path(__file__).resolve()),'--',str(root/'request.json')],
                 cwd=root,env=env,stdin=subprocess.DEVNULL,stdout=log,stderr=subprocess.STDOUT,
                 creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+        if hasattr(os,'setpriority'):               # a head start only: behind everything the person is doing
+            try:os.setpriority(os.PRIO_PROCESS,process.pid,10)
+            except OSError:pass
         mark('spawn')
         task=Task(root,token,process,owner,generation,snapshot_s)
         task.capture_phases=marks

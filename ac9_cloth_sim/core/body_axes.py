@@ -47,7 +47,10 @@ class Body:
         # the points once each, for what weighs them (an arm's mean and line): a split copy would count twice
         self.Bu = self.B[keep] if self.welded else self.B
         E = np.sort(np.r_[W[:, [0, 1]], W[:, [1, 2]], W[:, [2, 0]]], axis=1)
-        self.Eu, e_inv = np.unique(E, axis=0, return_inverse=True)
+        # an edge as one number, in the order of its rows: sorting the rows was half of a first placement on a dense body
+        n = max(len(self.B), 1)
+        keys, e_inv = np.unique(E[:, 0] * n + E[:, 1], return_inverse=True)
+        self.Eu = np.stack([keys // n, keys % n], 1)
         self.e_of_t = e_inv.reshape(3, -1).T
         self.z0, self.z1 = float(self.B[:, 2].min()), float(self.B[:, 2].max())
         self._loops = {}            # z -> the loops (dress keeps one Body while the body stays: asked again per press)

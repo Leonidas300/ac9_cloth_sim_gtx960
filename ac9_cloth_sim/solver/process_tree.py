@@ -3,15 +3,22 @@
 
 Structures and constants follow Microsoft Learn's jobapi2/winnt documentation.
 The worker joins before importing NumPy/Newton, closing the redirector spawn race.
+
+Linux (unofficial port, 2026-12-22): the worker leads its own process group, which is killed
+as a whole, and leaves by itself when Blender is gone (Windows: KILL_ON_JOB_CLOSE).
 """
 import ctypes as C
 from ctypes import wintypes as W
 import os
+import signal
 import subprocess
+import threading
 import time
 import uuid
 
 ENV_KEY='AC9_OWNED_SOLVER_JOB'
+PARENT_KEY='AC9_OWNED_SOLVER_PARENT'
+WORKER_NICE=5          # POSIX: the workers' priority under Blender's own
 
 
 class BasicLimits(C.Structure):
@@ -137,7 +144,26 @@ def prefer_fast_cores():
     return applied
 
 
+def leave_with_parent():
+    """POSIX: end this worker's group when the process that started it is gone.
+
+    PR_SET_PDEATHSIG is not used: it fires when the *thread* that spawned the worker ends,
+    and Blender starts some workers from short-lived threads.
+    """
+    value=os.environ.pop(PARENT_KEY,None)
+    if os.name=='nt' or not value:return None
+    parent=int(value)
+    def watch():
+        while os.getppid()==parent:time.sleep(1.0)
+        if os.getpgrp()==os.getpid():os.killpg(os.getpid(),signal.SIGKILL)
+        os._exit(1)
+    thread=threading.Thread(target=watch,name='AC9 parent watch',daemon=True)
+    thread.start()
+    return thread
+
+
 def join_owned_job():
+    leave_with_parent()
     prefer_fast_cores()
     name=os.environ.get(ENV_KEY)
     if os.name!='nt' or not name:return
@@ -154,10 +180,19 @@ class OwnedProcess:
         self.job=self.job_type()if os.name=='nt'else None
         self.error=None;self.process=None;self.abnormal=False
         if self.job is not None:kwargs['env']=dict(kwargs.get('env')or os.environ,**{ENV_KEY:self.job.name})
+        self.group=None
+        if self.job is None:
+            kwargs['env']=dict(os.environ if kwargs.get('env') is None else kwargs['env'],**{PARENT_KEY:str(os.getpid())})
+            kwargs['start_new_session']=True
         try:self.process=subprocess.Popen(*args,**kwargs)
         except BaseException:
             if self.job is not None:self.job.close()
             raise
+        if self.job is None:
+            self.group=self.process.pid
+            # Blender goes first on a busy processor: building the compute programs takes every core for a while
+            try:os.setpriority(os.PRIO_PROCESS,self.group,WORKER_NICE)
+            except OSError:pass
         if self.job is not None:
             try:self.job.assign(self.process)
             except OSError as exc:
@@ -168,9 +203,17 @@ class OwnedProcess:
 
     def __getattr__(self,name):return getattr(self.process,name)
 
+    def _kill_group(self):
+        """The worker and whatever it started; once, so a reused group id is never signalled."""
+        group,self.group=self.group,None
+        if group is None:return
+        try:os.killpg(group,signal.SIGKILL)
+        except ProcessLookupError:pass
+
     def poll(self):
         code=self.process.poll()
         if code is None:return None
+        self._kill_group()
         if self.job is not None and self.job.active():
             self.abnormal=True
             self.kill()
@@ -181,6 +224,7 @@ class OwnedProcess:
     def kill(self):
         try:
             if self.job is not None:self.job.terminate()
+            self._kill_group()
             if self.process.poll()is None:self.process.kill()
         except OSError as exc:
             self.error=str(exc)

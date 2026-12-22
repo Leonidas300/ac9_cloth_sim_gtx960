@@ -73,18 +73,34 @@ def _check_stop():
 # ---------------------------------------------------------------- 2D geometry (numpy)
 
 def points_in_polygon(Q, P):
-    """Even-odd test of points Q (n, 2) against the closed polygon P (m, 2)."""
-    Q = np.asarray(Q, float)
-    A, B = P, np.roll(P, -1, 0)
-    inside = np.zeros(len(Q), bool)
-    for k in range(0, len(Q), 4096):
-        q = Q[k:k + 4096]
-        ya, yb = A[None, :, 1], B[None, :, 1]
-        cond = (ya > q[:, None, 1]) != (yb > q[:, None, 1])
-        with np.errstate(divide='ignore', invalid='ignore'):
-            xint = A[None, :, 0] + (q[:, None, 1] - ya) * (B[None, :, 0] - A[None, :, 0]) / (yb - ya)
-        inside[k:k + 4096] = (cond & (q[:, None, 0] < xint)).sum(1) % 2 == 1
-    return inside
+    """Even-odd test of points Q (n, 2) against the closed polygon P (m, 2). Only the edges whose height range holds a
+    point are tested for it (the points sorted by height): every point against every edge was half of the mesher's
+    time at 3 mm (a T-shirt's four pieces 7.7 of 16 s, now 0.1 s), with the same answer."""
+    Q = np.asarray(Q, float).reshape(-1, 2)
+    A = np.asarray(P, float)
+    B = np.roll(A, -1, 0)
+    n_hit = np.zeros(len(Q), np.int64)
+    if not len(Q) or not len(A):
+        return n_hit.astype(bool)
+    order = np.argsort(Q[:, 1], kind='stable')
+    ys = Q[order, 1]
+    # (ya > y) != (yb > y)  is  min(ya, yb) <= y < max(ya, yb)
+    lo = np.searchsorted(ys, np.minimum(A[:, 1], B[:, 1]), 'left')
+    n = np.searchsorted(ys, np.maximum(A[:, 1], B[:, 1]), 'left') - lo
+    end = np.cumsum(n)
+    j0 = 0
+    while j0 < len(A):                              # in runs of edges, so a huge set does not take huge arrays
+        j1 = max(j0 + 1, int(np.searchsorted(end, (end[j0 - 1] if j0 else 0) + (1 << 20), 'right')))
+        n_ = n[j0:j1]
+        tot = int(n_.sum())
+        if tot:
+            j = np.repeat(np.arange(j0, j1), n_)
+            i = order[np.arange(tot) - np.repeat(np.cumsum(n_) - n_, n_) + np.repeat(lo[j0:j1], n_)]
+            ya, yb = A[j, 1], B[j, 1]
+            xint = A[j, 0] + (Q[i, 1] - ya) * (B[j, 0] - A[j, 0]) / (yb - ya)
+            n_hit += np.bincount(i[Q[i, 0] < xint], minlength=len(Q))
+        j0 = j1
+    return n_hit % 2 == 1
 
 
 def dist_to_segments(Q, A, B):
@@ -128,8 +144,10 @@ def seg_index(A, B, rmax):
     segs, keys = np.concatenate(segs), np.concatenate(keys)
     o = np.argsort(keys, kind='stable')
     segs, keys = segs[o], keys[o]
-    D = B - A
-    ll = np.maximum((D * D).sum(1), 1e-12)
+    first, count = _cell_table(keys, (int(hi[:, 0].max()) + 4) * K)
+    AX, AY = A[:, 0], A[:, 1]
+    DX, DY = B[:, 0] - AX, B[:, 1] - AY
+    ll = np.maximum(DX * DX + DY * DY, 1e-12)
 
     def query(Q):
         Q = np.asarray(Q, float).reshape(-1, 2)
@@ -140,22 +158,38 @@ def seg_index(A, B, rmax):
 
     def _query(Q, out):
         qc = np.floor((Q - o0) / c).astype(np.int64) + 1
-        inb = (qc[:, 1] >= 0) & (qc[:, 1] <= K - 2) & (qc[:, 0] >= 0)
-        ar = np.nonzero(inb)[0]
+        # the row past the last cell and the column before the first still have neighbors with segments
+        ar = np.nonzero((qc[:, 1] >= 0) & (qc[:, 1] <= K - 2) & (qc[:, 0] >= 0) & (qc[:, 0] <= int(hi[:, 0].max()) + 2))[0]
+        if not len(ar):
+            return
+        base = qc[ar, 0] * K + qc[ar, 1]
         for dx in (-1, 0, 1):
             for dy in (-1, 0, 1):
-                q = qc[ar, 0] * K + qc[ar, 1] + dx * K + dy
-                l_ = np.searchsorted(keys, q, 'left')
-                n = np.searchsorted(keys, q, 'right') - l_
-                tot = int(n.sum())
-                if not tot:
+                q = base + dx * K + dy
+                np.maximum(q, 0, out=q)             # cell 0 is always empty (the cells start at 1, 1)
+                n = count[q]
+                has = np.nonzero(n)[0]
+                if not len(has):
                     continue
-                ii = np.repeat(ar, n)
-                jj = segs[np.arange(tot) - np.repeat(np.cumsum(n) - n, n) + np.repeat(l_, n)]
-                t = np.clip(((Q[ii] - A[jj]) * D[jj]).sum(1) / ll[jj], 0, 1)
-                d = np.linalg.norm(A[jj] + t[:, None] * D[jj] - Q[ii], axis=1)
-                np.minimum.at(out, ii, d)
+                n = n[has]
+                at = np.cumsum(n) - n
+                jj = segs[np.arange(int(n.sum())) - np.repeat(at, n) + np.repeat(first[q[has]], n)]
+                own = ar[has]
+                ii = np.repeat(own, n)
+                qx, qy = Q[ii, 0], Q[ii, 1]
+                ax, ay, ux, uy = AX[jj], AY[jj], DX[jj], DY[jj]
+                t = np.clip(((qx - ax) * ux + (qy - ay) * uy) / ll[jj], 0, 1)
+                ex, ey = ax + t * ux - qx, ay + t * uy - qy
+                d = np.minimum.reduceat(np.sqrt(ex * ex + ey * ey), at)
+                out[own] = np.minimum(out[own], d)
     return query
+
+
+def _cell_table(keys, size):
+    """(first, count) of each cell number 0 .. size - 1 in the sorted cell numbers `keys`: a look-up in place of two
+    binary searches for every point asked."""
+    count = np.bincount(keys, minlength=size)
+    return np.cumsum(count) - count, count
 
 
 def dist_to_polyline(Q, P):
@@ -318,30 +352,27 @@ def _edge_rows(Vb, SA, SB, inward, h):
 
 def _lay(cand, fixed, gap, gap_fixed=None):
     """Greedy: keep a candidate (in the given order) when it is at least gap from the kept ones and gap_fixed (default
-    gap) from the fixed points. The middle row of a strip 1-2 h wide is 0.5-1 h from its edges' vertices."""
+    gap) from the fixed points. The middle row of a strip 1-2 h wide is 0.5-1 h from its edges' vertices.
+    A candidate too near a fixed point goes whatever the order is, and one with no other candidate near stays: only
+    those left are walked one by one."""
     gf = gap if gap_fixed is None else gap_fixed
-    out = []
-    cell = {}
-    for q in fixed:
-        cell.setdefault((int(np.floor(q[0] / gap)), int(np.floor(q[1] / gap))), []).append((q, gf * gf))
-    g2 = gap * gap
-    for q in cand:
-        cx, cy = int(np.floor(q[0] / gap)), int(np.floor(q[1] / gap))
-        ok = True
-        for ax in (cx - 1, cx, cx + 1):
-            for ay in (cy - 1, cy, cy + 1):
-                for r, lim in cell.get((ax, ay), ()):
-                    if (r[0] - q[0]) ** 2 + (r[1] - q[1]) ** 2 < lim:
-                        ok = False
-                        break
-                if not ok:
-                    break
-            if not ok:
-                break
-        if ok:
-            out.append(q)
-            cell.setdefault((cx, cy), []).append((q, g2))
-    return np.asarray(out).reshape(-1, 2)
+    cand = np.asarray(cand, float).reshape(-1, 2)
+    fixed = np.asarray(fixed, float).reshape(-1, 2)
+    if len(cand) and len(fixed):
+        nf = len(fixed)
+        I, J = _pairs(np.vstack([fixed, cand]), gf)
+        near = np.zeros(len(cand), bool)
+        near[J[(I < nf) & (J >= nf)] - nf] = True
+        cand = cand[~near]
+    I, J = _pairs(cand, gap)                        # I < J: I is the earlier of the two
+    if not len(I):
+        return cand
+    drop = [False] * len(cand)
+    o = np.lexsort((I, J))
+    for i, j in zip(I[o].tolist(), J[o].tolist()):  # by the later one: whether every earlier one stays is settled
+        if not drop[i]:
+            drop[j] = True
+    return cand[~np.asarray(drop)]
 
 
 def _pairs(P, r):
@@ -351,16 +382,24 @@ def _pairs(P, r):
     c = np.floor(P / r).astype(np.int64)
     c -= c.min(0)
     K = int(c[:, 1].max()) + 3
-    key = c[:, 0] * K + c[:, 1]
+    key = (c[:, 0] + 1) * K + c[:, 1] + 1
+    size = (int(c[:, 0].max()) + 3) * K
     o = np.argsort(key, kind='stable')
     ks = key[o]
+    dense = size <= 16 * len(P) + 65536             # points strewn far apart: the search instead of a huge table
+    if dense:
+        first, count = _cell_table(ks, size)
     ar = np.arange(len(P))
+    X, Y = P[:, 0], P[:, 1]
     I, J = [], []
     for dx in (-1, 0, 1):
         for dy in (-1, 0, 1):
             q = key + dx * K + dy
-            lo = np.searchsorted(ks, q, 'left')
-            n = np.searchsorted(ks, q, 'right') - lo
+            if dense:
+                lo, n = first[q], count[q]
+            else:
+                lo = np.searchsorted(ks, q, 'left')
+                n = np.searchsorted(ks, q, 'right') - lo
             tot = int(n.sum())
             if not tot:
                 continue
@@ -368,7 +407,8 @@ def _pairs(P, r):
             jj = o[np.arange(tot) - np.repeat(np.cumsum(n) - n, n) + np.repeat(lo, n)]
             m = ii < jj
             ii, jj = ii[m], jj[m]
-            m = ((P[ii] - P[jj]) ** 2).sum(1) < r * r
+            ex, ey = X[ii] - X[jj], Y[ii] - Y[jj]
+            m = ex * ex + ey * ey < r * r
             I.append(ii[m]); J.append(jj[m])
     return (np.concatenate(I), np.concatenate(J)) if I else (np.zeros(0, np.int64), np.zeros(0, np.int64))
 
@@ -379,10 +419,13 @@ def _relax(Vfix, Vg, h, feat, iters=RELAX_ITERS, dt=RELAX_DT):
     and the hex grid evens out to about h. The outline and line vertices push but do not move; a move that leaves
     the piece is undone: feat = (A, B), the segments of the outline and the lines; a point may not come closer to
     them than 0.5 h (or than it already was). A step is at most 0.25 h, so a point cannot jump across an edge; only the
-    points that were within 2.5 h at the last measure (every 8 steps) are measured."""
+    points that were within 2.5 h at the last measure (every 8 steps) are measured.
+    The sums run in the order of the pairs, so the points come out the same to the last bit whichever way it is
+    written (a mesh kept on disk stays the one made now)."""
     if len(Vg) == 0 or iters <= 0:
         return Vg
     nf = len(Vfix)
+    n_all = nf + len(Vg)
     I = J = None
     feat_q = seg_index(feat[0], feat[1], 3.0 * h)
     near_q = seg_index(feat[0], feat[1], 0.5 * h)
@@ -391,15 +434,19 @@ def _relax(Vfix, Vg, h, feat, iters=RELAX_ITERS, dt=RELAX_DT):
         if it % 8 == 0:
             _check_stop()
             I, J = _pairs(P, 2.0 * h)
+            m = J >= nf                             # two fixed points push nothing that moves (I < J)
+            I, J = I[m], J[m]
             Dm = feat_q(Vg)
-        dv = P[I] - P[J]
-        d = np.maximum(np.linalg.norm(dv, axis=1), 1e-9)
+        X, Y = P[:, 0], P[:, 1]
+        ex, ey = X[I] - X[J], Y[I] - Y[J]
+        d = np.maximum(np.sqrt(ex * ex + ey * ey), 1e-9)
         r = d / h
-        f = np.where(r < 1.5, 1.25 * r ** 3 - 2.375 * r ** 2 + 1.125, 0.0)
-        u = dv / d[:, None] * f[:, None]
-        F = np.zeros_like(P)
-        np.add.at(F, I, u)
-        np.add.at(F, J, -u)
+        m = np.nonzero(r < 1.5)[0]
+        d, r, ex, ey = d[m], r[m], ex[m], ey[m]
+        f = 1.25 * r ** 3 - 2.375 * r ** 2 + 1.125
+        ux, uy = ex / d * f, ey / d * f
+        at = np.concatenate([I[m], J[m]])
+        F = np.stack([np.bincount(at, np.concatenate([u, -u]), minlength=n_all) for u in (ux, uy)], 1)
         step = dt * h * F[nf:]
         sn = np.linalg.norm(step, axis=1)
         step *= (np.minimum(sn, 0.25 * h) / np.maximum(sn, 1e-12))[:, None]
@@ -471,18 +518,19 @@ def _interior(Vb, Vi_a, ca, sides, h, holes=()):
         """Inside, >= 0.5 h from the outline, the sewn internal polylines, the holes' edges and the line vertices,
         >= 0.25 h from a constraint segment (a point half way between two samples 2 h apart sat on the segment: a flat
         triangle); not in a hole."""
-        k_ = points_in_polygon(Q, Vb) & (ring_q(Q) >= 0.5 * h)
+        k_ = points_in_polygon(Q, Vb)
+        k_[k_] = ring_q(Q[k_]) >= 0.5 * h
         if len(holes) and k_.any():
             k_[k_] &= ~S.in_holes(Q[k_], holes)
         for q_ in side_q:
-            k_ &= q_(Q) >= 0.5 * h
+            k_[k_] = q_(Q[k_]) >= 0.5 * h
         if cons_q is not None and k_.any():
             k_[k_] &= cons_q(Q[k_]) >= 0.25 * h
         if len(Vi_a) and k_.any():
-            for k in range(0, len(Q), 4096):
-                sl = slice(k, k + 4096)
-                d2 = ((Q[sl][:, None, :] - Vi_a[None]) ** 2).sum(-1).min(1)
-                k_[sl] &= d2 >= (0.5 * h) ** 2
+            at = np.nonzero(k_)[0]
+            n = len(Vi_a)
+            I, J = _pairs(np.vstack([Vi_a, Q[at]]), 0.5 * h)
+            k_[at[J[(I < n) & (J >= n)] - n]] = False
         return k_
     area = 0.5 * float(np.sum(Vb[:, 0] * np.roll(Vb[:, 1], -1) - np.roll(Vb[:, 0], -1) * Vb[:, 1]))
     SA = np.vstack([Vb, Pall[ca[:, 0]]])

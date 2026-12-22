@@ -4070,6 +4070,11 @@ def simulate():
         _substep_b()
 
 
+# Linux port (2026-12-22): GPUs without CUDA memory pools (GTX 900) cannot allocate while a graph is recorded, and the
+# layers' query meshes do (wp.Mesh.refit scans with a temporary buffer): run those garments without a graph
+if wp.get_device().is_cuda and not wp.get_device().is_mempool_supported and getattr(solver, 'ac9_layer_query_meshes', None):
+    print('AC9: no CUDA memory pools: the layers run without a recorded graph (slower)', flush=True)
+    cfg['graph'] = False
 LAYER_RECOVERY = None
 if hasattr(solver, 'ac9_layer_crossings') and cfg.get('layers_coupled', True):
     from layer_patch_runtime import GraphRecovery

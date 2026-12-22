@@ -57,17 +57,37 @@ def _environment(context, spec):
         probe.abort()
 
 
+def _environment_moving(context, spec, cache):
+    """_environment while a drag goes on, read again only after something in the scene changed (a depsgraph update, a
+    frame, an undo): reading and copying the evaluated avatar on every mouse move held a dense one back. The release
+    and the commit read it whole."""
+    from . import diagnose as DG, overlay
+    if DG._changed not in bpy.app.handlers.depsgraph_update_post:
+        return _environment(context, spec)
+    scene = context.scene
+    key = (DG._tick['n'], overlay._generation[0], scene.frame_current, scene.frame_subframe, tuple(store.GEN),
+           scene.ac9_cloth_sim.mesh_size)
+    kept = cache.get('environment_moving')
+    if kept is None or kept[0] != key:
+        kept = (key, _environment(context, spec))
+        cache['environment_moving'] = kept
+    return kept[1]
+
+
 def build(context, spec, selected, cache=None, in_body=True):
     """Generate the actual mesh including rings, guide frames and explicit folds; never edit the scene. in_body False:
     the start-in-body report is not made (the hover's outline; never committed)."""
     selected = set(selected)
-    environment = _environment(context, spec)
+    # in_body False is a move, never committed as it is
+    moving = cache is not None and not in_body
+    environment = _environment_moving(context, spec, cache) if moving else _environment(context, spec)
     if cache is not None:
         contract = (tuple(store.GEN), tuple((k, id(v)) for k, v in spec.items() if k != 'placement'),
                     tuple(sorted(selected)), tuple(sorted(spec.get('placement', {}))), environment)
         if cache.get('contract') != contract:
+            kept = cache.get('environment_moving')
             cache.clear()
-            cache['contract'] = contract
+            cache.update(contract=contract, environment_moving=kept)
     source_owner = store.edit_owner(context)
     bindings = _bindings(context, spec, selected)
     # This derived recipe controls geometry only. A result/unknown partner keeps its saved placement recipe.
@@ -146,15 +166,14 @@ def build(context, spec, selected, cache=None, in_body=True):
             org = .5 * (np.min(res['X'][i], axis=0) + np.max(res['X'][i], axis=0))
             matrix = np.asarray(PV.pose_matrix(pose, org), float)
             X[i] = (np.c_[(X[i] - org) * PV.MM, np.ones(len(X[i]))] @ matrix.T)[:, :3] / PV.MM
+    from .core.tri_locate import rim_edges
     lines = {}
     for i, name in enumerate(names):
         if name not in selected:
             continue
         boundary = cache.setdefault('boundary', {}) if cache is not None else {}
         if name not in boundary:
-            tri = np.asarray(res['tris'][i])
-            edges, count = np.unique(np.sort(np.r_[tri[:,[0,1]], tri[:,[1,2]], tri[:,[2,0]]], axis=1),axis=0,return_counts=True)
-            boundary[name] = edges[count == 1]
+            boundary[name] = rim_edges(res['tris'][i])
         lines[name] = (X[i][boundary[name]].reshape(-1,3) * PV.MM).astype(np.float32)
     return dict(spec=spec, res=res, X=X, canonical=canonical, folded=folded, lines=lines, selected=selected,
                 notes=notes, owner=source_owner, bindings=bindings, environment=environment)

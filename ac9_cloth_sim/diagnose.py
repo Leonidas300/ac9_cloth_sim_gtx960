@@ -140,6 +140,9 @@ def _pieces(context, spec, outlines):
     return out, tuple(map(str, key))
 
 
+_gflat = {}
+
+
 def _garment_flat(ob):
     """The garment's pattern points (mm) per vertex, from its UV (pattern mm / 1000, dress.garment_object)."""
     me = ob.data
@@ -147,15 +150,20 @@ def _garment_flat(ob):
     if uv is None:
         return None
     # UV coordinates can change without changing the vertex/loop counts.
-    lv = np.empty(len(me.loops), np.int64)
+    lv = np.empty(len(me.loops), np.int32)
     me.loops.foreach_get('vertex_index', lv)
     u = np.empty(len(me.loops) * 2, np.float32)
     uv.data.foreach_get('uv', u)
-    f = np.zeros((len(me.vertices), 2))
-    f[lv] = u.reshape(-1, 2) * 1000.0
-    if not np.allclose(f[lv], u.reshape(-1, 2) * 1000.0, atol=.001, rtol=0):
-        return None
-    return f
+    key = (len(me.vertices), hash(lv.tobytes()), hash(u.tobytes()))
+    if _gflat.get('key') != key:            # a simulation's frame moves the vertices, not their pattern points
+        f = np.zeros((len(me.vertices), 2))
+        f[lv] = u.reshape(-1, 2) * 1000.0
+        if not np.allclose(f[lv], u.reshape(-1, 2) * 1000.0, atol=.001, rtol=0):
+            f = None
+        else:
+            f.flags.writeable = False
+        _gflat.update(key=key, f=f)
+    return _gflat['f']
 
 
 _tick = {'n': 0}
