@@ -19,8 +19,9 @@ from pathlib import Path
 
 import bpy
 
-QUIET_S = 0.5                     # still drafting for this long before a build is asked for (user 2026-11-22: 1.5 -> 0.5,
-#                                   the press often comes 0.5-1.5 s after an edit; each build pauses the interface ~0.2 s)
+QUIET_S = 2.5                     # still drafting for this long before a build is asked for: each build saves a copy of the
+#                                   scene on the main thread and then works on the GPU that draws the screen, so at 0.5 s
+#                                   it ran between two moves of one adjustment and both waited
 STOP_GIVE_UP_S = 1.0              # a press waits this long for a build of another garment to stop, then restarts
 FRESH_GUESS_S = 4.0               # a build's time before one has been measured
 RUNTIME_KEYS = ('native_runtime_dir', 'native_runtime_token')

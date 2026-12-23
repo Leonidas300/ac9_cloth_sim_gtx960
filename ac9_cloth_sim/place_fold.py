@@ -410,7 +410,7 @@ def seam_sides(context, spec, sm, piece, *, preparation=None):
     if ob.get(PLV.LAID_PROP):
         return None, tx("{0} was laid on its edge (Band on Edge): Back to Placed Shape first", piece)
     try:
-        res = D.prepare(context, context.scene.ac9_cloth_sim.mesh_size, shapes_only=True, placed_only=True, preparation=preparation)
+        res = D.prepare(context, D.placed_h(context), shapes_only=True, placed_only=True, preparation=preparation)
     except ValueError as exc:
         PB.cancel(preparation)
         return None, str(exc)
@@ -533,7 +533,7 @@ def sides(context, spec, piece, line, prepared=None, *, preparation=None):
     if ob.get(PLV.LAID_PROP):
         return None, tx("{0} was laid on its edge (Band on Edge): Back to Placed Shape first", piece)
     try:
-        res = prepared if prepared is not None else D.prepare(context, context.scene.ac9_cloth_sim.mesh_size,
+        res = prepared if prepared is not None else D.prepare(context, D.placed_h(context),
                                                              shapes_only=True, placed_only=True, preparation=preparation)
     except ValueError as exc:
         PB.cancel(preparation)
@@ -1249,7 +1249,7 @@ def _with_placed(context, spec, piece=None, *, preparation=None):
             from . import placement as PL
             return PL.give_shape(context, spec, [piece], preparation=preparation)[0]
         try:
-            res = D.prepare(context, context.scene.ac9_cloth_sim.mesh_size, shapes_only=True, placed_only=True, preparation=preparation)
+            res = D.prepare(context, D.placed_h(context), shapes_only=True, placed_only=True, preparation=preparation)
         except ValueError:
             PB.cancel(preparation)
             return spec

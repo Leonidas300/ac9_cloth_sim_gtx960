@@ -97,7 +97,7 @@ def shapes(context, spec, *, preparation=None, result=True, prepared=None):
     from . import dress as D
     try:
         res = prepared if prepared is not None else D.prepare(
-            context, context.scene.ac9_cloth_sim.mesh_size, shapes_only=True, placed_only=True, preparation=preparation)
+            context, D.placed_h(context), shapes_only=True, placed_only=True, preparation=preparation)
     except ValueError as exc:
         PB.cancel(preparation)
         return None, str(exc)
@@ -144,13 +144,13 @@ def objects_for(context, spec, names, *, preparation=None, prepared=None):
         elif want - have:
             # some pieces shown as objects, these not yet (a band Placed after a skirt was moved by hand: Band on
             # Edge said "Move by Hand first", user 2026-10-25): these alone made, the others left as they are
-            res = D.prepare(context, context.scene.ac9_cloth_sim.mesh_size, shapes_only=True, placed_only=True, preparation=preparation)
+            res = D.prepare(context, D.placed_h(context), shapes_only=True, placed_only=True, preparation=preparation)
             PLV.build(context, spec, res['pat'], res['tris'], res['X'], res['pairs'], only=want - have)
             if prepared is not None:
                 prepared.append(res)
         return store.get(context)[0]
     if want - have:
-        res = D.prepare(context, context.scene.ac9_cloth_sim.mesh_size, shapes_only=True, placed_only=True, preparation=preparation)
+        res = D.prepare(context, D.placed_h(context), shapes_only=True, placed_only=True, preparation=preparation)
         PLV.build(context, spec, res['pat'], res['tris'], res['X'], res['pairs'], only=want | have)
         if prepared is not None:
             prepared.append(res)
@@ -243,7 +243,7 @@ def place_by_partners(context, spec, piece, targets=None, *, preparation=None):
         d = np.mean(Q, 0) - np.asarray(g['o'], float)
         sp = put(BA._theta_of(g, d), float(d @ np.asarray(g['R'], float)[2]))
     try:
-        res = D.prepare(context, context.scene.ac9_cloth_sim.mesh_size, shapes_only=True, placed_only=True, preparation=preparation)
+        res = D.prepare(context, D.placed_h(context), shapes_only=True, placed_only=True, preparation=preparation)
     except ValueError as exc:
         PB.cancel(preparation)
         store.put(context, old)

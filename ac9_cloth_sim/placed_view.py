@@ -1330,7 +1330,7 @@ def _stage_control_side(context, spec, name, *, preparation=None):
     # layout_key's rounding boundary even though the pattern has not changed.
     # Use the canonical twin layout only when its vertex correspondence matches.
     from . import dress as D
-    prepared = D.prepare(context, context.scene.ac9_cloth_sim.mesh_size,
+    prepared = D.prepare(context, D.placed_h(context),
                          shapes_only=True, placed_only=True, preparation=preparation)
     names = [str(n) for n in prepared['pat']['names']]
     canonical = np.asarray(prepared['pat'][f"V{names.index(name)}"], float) if name in names else None

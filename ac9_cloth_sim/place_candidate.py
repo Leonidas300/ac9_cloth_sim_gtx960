@@ -50,7 +50,7 @@ def _environment(context, spec):
         data = [co, tri] + [a for pair in arrays for a in pair] + [a for _, c, t in garments for a in (c, t)]
         tokens = tuple((a.shape, a.dtype.str, a.tobytes()) for a in data)
         settings = D.presets.resolve(props.preset, props, environ=None if bpy.app.background else {})
-        return (props.mesh_size, json.dumps(settings, sort_keys=True), bool(props.floor),
+        return (props.mesh_size, D.placed_h(context), json.dumps(settings, sort_keys=True), bool(props.floor),
                 props.body.session_uid if props.body else None,
                 tuple(o.session_uid for o in colliders), tuple(n for n, _, _ in garments), tuple(notes), tokens)
     finally:
@@ -103,7 +103,7 @@ def build(context, spec, selected, cache=None, in_body=True):
     previous = [copy.deepcopy(v) for v in diagnostics]
     owner = None if cache is not None and 'inputs' in cache else D.Preparation(context)
     try:
-        res = D._prepare(context, context.scene.ac9_cloth_sim.mesh_size,
+        res = D._prepare(context, D.placed_h(context),
                          shapes_only=True, placed_only=True, _build=owner.build if owner else None, _owner=owner,
                          _preview_spec=shape_spec, _preview_cache=cache,
                          _preview_in_body=in_body)

@@ -100,6 +100,8 @@ def warm(context):
         spec = store.get(context)[0]
         if spec is None or not SEL.pieces(context):
             return False
+        if D.placed_h(context) != context.scene.ac9_cloth_sim.mesh_size:
+            return False                    # made at once; the thread is the simulation's mesh's (draft_tool.prewarm_later)
         new = [n for n in SEL.pieces(context) if n not in spec.get('placement', {})]
         guides = spec.get('guides') or {}
         if new and not guides:
@@ -183,7 +185,7 @@ def _show(context, event):
 def _meshing():
     """A mesh being made behind (warm): the first outline would wait for it with the mouse stopped."""
     from . import dress as D
-    return D.prewarm_running()
+    return D.prewarm_running() and D.placed_h(bpy.context) == bpy.context.scene.ac9_cloth_sim.mesh_size
 
 
 def _why(text):

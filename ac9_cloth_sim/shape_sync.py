@@ -208,7 +208,7 @@ def require_write_source(ob, *, spec=None, prepared=None, material_target=None):
     except SyncError:
         if ob.data.get('ac9_material_topology_schema') is not None:raise
     if prepared is None:
-        prepared = DR.prepare(bpy.context,bpy.context.scene.ac9_cloth_sim.mesh_size,shapes_only=True,placed_only=True)
+        prepared = DR.prepare(bpy.context,DR.placed_h(bpy.context),shapes_only=True,placed_only=True)
     return require_input(ob.data,str(ob.get(PV.PROP,ob.name)),expected_vertices=ob.get(PV.NV_PROP),
                          spec=spec,prepared=prepared,twin=ob.get(PV.TWIN_PROP),linked=any(m.type=='MIRROR' for m in ob.modifiers))
 
@@ -369,7 +369,7 @@ def refresh(context, spec, names, *, prepared=None, preparation=None, sync_folds
                 if ob.data.get('ac9_material_topology_schema') is not None:
                     raise
                 legacy.append(ob)
-        res = prepared if prepared is not None else DR.prepare(context, context.scene.ac9_cloth_sim.mesh_size,
+        res = prepared if prepared is not None else DR.prepare(context, DR.placed_h(context),
                     shapes_only=True, placed_only=True, preparation=preparation)
         for ob in dict.fromkeys(legacy):
             if not legacy_topology_proven_mesh(ob.data,ob.get(PV.PROP),spec,res,twin=ob.get(PV.TWIN_PROP),linked=any(m.type=='MIRROR' for m in ob.modifiers)):

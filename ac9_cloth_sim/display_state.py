@@ -201,7 +201,7 @@ def apply(context, spec, create_missing=False, allow_split=False, only=None, *, 
         if create_missing and missing and not D.AC9_OT_SimDress.running():
             try:
                 with PB.operation(context) as preparation:
-                    res = D.prepare(context, context.scene.ac9_cloth_sim.mesh_size,
+                    res = D.prepare(context, D.placed_h(context),
                                     shapes_only=True, placed_only=True, preparation=preparation)
                     pn = [str(n) for n in res['pat']['names']]
                     pairs = [(a, b) for a, b in res['pairs'] if pn[a] in missing and pn[b] in missing]

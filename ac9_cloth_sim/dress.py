@@ -2038,6 +2038,59 @@ def _laid(spec, piece):
             and not PLV.moved_since_made(ob) and not PLV.has_edits(ob))
 
 
+PLACED_MM = 12.0          # the adjusted shapes' particle distance at the finest
+_PLACED_FINE = [0]        # > 0 while a run reads them: at the simulation's own
+
+
+def placed_h(context):
+    """The particle distance the adjusted shapes (the placed objects) are made at: the scene's, but not finer than
+    PLACED_MM. They show where a piece starts and are moved, folded and sewn on by hand, all of it on the main thread
+    and by the number of vertices: at 3 mm the first move after a pattern edit waited 1.6 s for the mesh and the
+    release 0.7 s more, at 12 mm neither is noticed. A run makes them again at the simulation's distance before it
+    reads them (screen_ready), so the shape shown is still the start, vertex by vertex. The simulation's distance
+    also while a piece holds a shape of its own on a finer mesh (Local Sim, a sculpted or folded one of a file made
+    before this): made coarser, it would lose it."""
+    h = float(context.scene.ac9_cloth_sim.mesh_size)
+    if h >= PLACED_MM or _PLACED_FINE[0]:
+        return h
+    spec = store.get(context)[0]
+    if spec is not None and any(_fine_shape(ob) for ob in dict.fromkeys(PLV.objects(spec).values())):
+        return h
+    return PLACED_MM
+
+
+_SPACING = {}             # {(mesh uid, vertices): its layout's particle distance (mm)}
+
+
+def _spacing(me):
+    key = (me.session_uid, len(me.vertices))
+    if key not in _SPACING:
+        from .shape_sync import mesh_triangles
+        a, T = me.attributes.get(PLV.FLAT_ATTR), mesh_triangles(me)
+        out = PLACED_MM                                 # not a mesh made here: nothing to say, left as before
+        if a is not None and T is not None and len(T) and len(a.data) == len(me.vertices):
+            V = np.empty(len(a.data) * 2, np.float32)
+            a.data.foreach_get('vector', V)
+            P = V.reshape(-1, 2).astype(float)[T]
+            e, f = P[:, 1] - P[:, 0], P[:, 2] - P[:, 0]
+            # triangles of side h: each h * h * sqrt(3) / 4
+            out = float(np.sqrt(np.abs(e[:, 0] * f[:, 1] - e[:, 1] * f[:, 0]).sum() * .5 / len(T) * 4 / 3 ** .5))
+        if len(_SPACING) > 200:
+            _SPACING.clear()
+        _SPACING[key] = out
+    return _SPACING[key]
+
+
+def _fine_shape(ob):
+    """Does the placed object hold a shape of its own (not only moved as a whole) that a mesh of PLACED_MM would
+    flatten?"""
+    if PLV.from_sim(ob):
+        return True
+    if _spacing(ob.data) > .8 * PLACED_MM:
+        return False
+    return bool(ob.get(PLV.FOLD_PROP) or ob.get(PLV.SEAM_PROP) or ob.get(PLV.LAID_PROP)) or PLV.has_edits(ob)
+
+
 def screen_ready(context, g, only=None, mode=None):
     """Required material meshes are current before the shown start is read; unrelated pending edits remain. A piece
     born on another while a simulation ran is shown now on that one (born.follow; a run from the start: where it
@@ -2046,8 +2099,12 @@ def screen_ready(context, g, only=None, mode=None):
     spec = store.get(context)[0]
     participants = {p['name'] for p in spec['pieces'] if p.get('enabled',True)}
     if only is not None:participants &= set(only)
-    shape_sync.refresh(context, spec, sorted(participants))
-    return MSG.join('; ', born.follow(context, sorted(participants), from_start=(mode == 'START')))
+    _PLACED_FINE[0] += 1
+    try:
+        shape_sync.refresh(context, spec, sorted(participants))
+        return MSG.join('; ', born.follow(context, sorted(participants), from_start=(mode == 'START')))
+    finally:
+        _PLACED_FINE[0] -= 1
 
 
 def _start_warnings(Xi, V, T_, bvh=None, skip_faces=None):
@@ -2219,7 +2276,7 @@ def _build_cached(spec, h):
     if v is None:
         v = pattern_build.build(spec, h)
     _BUILT_H['h'] = float(h)
-    _BUILD_CACHE[:] = ([(key, copy.deepcopy(v))] + _BUILD_CACHE)[:2]
+    _BUILD_CACHE[:] = ([(key, copy.deepcopy(v))] + _BUILD_CACHE)[:4]      # the adjusted shapes' and the run's
     return v
 
 
@@ -2242,8 +2299,9 @@ def mesh_cache_dir(context):
 # pending: when a newer edit's mesh began waiting for an older thread to stop (prewarm_build returned False), or
 # None. Counted as running, else build_ahead would make that mesh on the main thread in the moment between the two
 # threads; for a few seconds only, so a timer lost on a file load cannot leave it set
-_PREWARM = {'thread': None, 'key': None, 'result': None, 'stop': None, 'pending': None}
+_PREWARM = {'thread': None, 'key': None, 'result': None, 'stop': None, 'wanted': None, 'pending': None}
 _PENDING_S = 6.0
+_PREWARM_FINE_S = 1.5         # the simulation's mesh begins this long after the adjusted shapes' own
 _BUILT_H = {'h': None}                              # the particle distance of the last mesh made
 
 
@@ -2259,13 +2317,14 @@ def prewarm_give_up():
     _PREWARM['pending'] = None
 
 
-def prewarm_build(spec, h):
+def prewarm_build(spec, h, coarse=0.0):
     """Start making the mesh of `spec` at particle distance `h` on a background thread. Returns True when it is made
     already or started, False when not started yet (the caller tries again shortly). A thread still making an older
     edit's mesh is told to stop and the new one waits for it to end (it looks at the stop inside a piece too, so this
     is short): before, the new edit waited for the old mesh to be finished (up to about 0.6 s on a T-shirt), and
     starting the new one beside a stopping one let threads pile up on a fine mesh (six back-to-back edits at 4 mm:
-    six threads, the last mesh ready 0.9 s later and the screen's timers up to 80 ms late)."""
+    six threads, the last mesh ready 0.9 s later and the screen's timers up to 80 ms late). coarse: the adjusted
+    shapes' particle distance (placed_h), made first when larger than h."""
     import copy
     import threading
     key = _build_key(spec, h)
@@ -2285,19 +2344,37 @@ def prewarm_build(spec, h):
         return False
     pattern_build.CACHE_DIR = mesh_cache_dir(bpy.context)
     sp = copy.deepcopy(spec)
-    stop = threading.Event()
+    stop, wanted = threading.Event(), threading.Event()
 
     def run():
+        # the thread shares the interpreter with the screen: handed back sooner while it works (0.5 ms, not 5), so a
+        # drag and its redraws do not wait for it at every numpy call
+        import sys
+        import time
+        before = sys.getswitchinterval()
+        sys.setswitchinterval(min(before, 5e-4))
         try:
+            if coarse > h:
+                # the adjusted shapes' mesh first: the next Place takes its pieces from the mesher's memory. The
+                # simulation's waits until the edits pause, or a run asks for it
+                try:
+                    pattern_build.build(sp, coarse, stop=stop)
+                except Exception:                   # said by the operation that needs it
+                    pass
+                until = time.monotonic() + _PREWARM_FINE_S
+                while not (stop.is_set() or wanted.is_set()) and time.monotonic() < until:
+                    wanted.wait(.05)
             v = pattern_build.build(sp, h, stop=stop)
         except Exception:                           # stopped, or the press will build it and say what is wrong
             v = None
+        finally:
+            sys.setswitchinterval(before)
         if _PREWARM['stop'] is stop:                # this thread's own entry (an edit undone back to the same key
             #                                         started another thread for it: never written by the older one)
             _PREWARM['result'] = v
 
     t = threading.Thread(target=run, name="AC9 mesh prewarm", daemon=True)
-    _PREWARM.update(thread=t, key=key, result=None, stop=stop, pending=None)
+    _PREWARM.update(thread=t, key=key, result=None, stop=stop, wanted=wanted, pending=None)
     t.start()
     return True
 
@@ -2314,6 +2391,8 @@ def _prewarmed(key):
     t = _PREWARM['thread']
     if _PREWARM['key'] != key or t is None:
         return None
+    if _PREWARM['wanted'] is not None:
+        _PREWARM['wanted'].set()
     t.join()
     v = _PREWARM['result']
     _PREWARM.update(thread=None, key=None, result=None, stop=None)     # handed over once: the caller may write into it
@@ -7933,7 +8012,7 @@ def _reset_shapes(context, names, to_guide, report, restored_out, preparation):
     if names and g is not None and (not has_result(g) or any(CB.basis(g).get(n) == CB.UNKNOWN for n in names)):
         # An explicit return resolves only its selected pieces, even in an unclassified legacy merged shape.
         from . import placement as PL_
-        res = prepare(context, props.mesh_size, shapes_only=True, placed_only=True, preparation=preparation)
+        res = prepare(context, placed_h(context), shapes_only=True, placed_only=True, preparation=preparation)
         PLV.build(context, spec, res['pat'], res['tris'], res['X'], res['pairs'], only=set(names))
         set_shown_as_placed(g, spec, set(reset_pieces(g)) | set(names))
         return {'FINISHED'}

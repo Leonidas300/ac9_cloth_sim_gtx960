@@ -1746,7 +1746,7 @@ def _prewarm_tick():
         spec = store.get(bpy.context)[0]
         if spec is None:
             return None
-        if not DR.prewarm_build(spec, bpy.context.scene.ac9_cloth_sim.mesh_size):
+        if not DR.prewarm_build(spec, bpy.context.scene.ac9_cloth_sim.mesh_size, DR.placed_h(bpy.context)):
             if time.monotonic() - _PREWARM_TIMER['due'] > 5.0:
                 DR.prewarm_give_up()                # an older thread that does not stop: the press builds it
                 return None
@@ -6933,7 +6933,7 @@ def _show_placed(context, spec, made, placed, *, preparation=None):
         return []
     PLV.leave_edit(context)
     try:
-        res = DR.prepare(context, context.scene.ac9_cloth_sim.mesh_size, shapes_only=True, placed_only=True, preparation=preparation)
+        res = DR.prepare(context, DR.placed_h(context), shapes_only=True, placed_only=True, preparation=preparation)
         PLV.build(context, sp, res['pat'], res['tris'], res['X'], res['pairs'], only={made[n] for n in placed})
     except ValueError as exc:
         PB.cancel(preparation)

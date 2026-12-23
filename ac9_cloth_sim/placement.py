@@ -171,7 +171,7 @@ def _remake_one(context, spec, name, *, preparation=None):
     PLV.remove([name], spec)
     from . import dress as D
     try:
-        res = D.prepare(context, context.scene.ac9_cloth_sim.mesh_size, shapes_only=True, placed_only=True, preparation=preparation)
+        res = D.prepare(context, D.placed_h(context), shapes_only=True, placed_only=True, preparation=preparation)
     except ValueError as exc:
         PB.cancel(preparation)
         return [tx("placed object not made again ({0}): place the piece again", exc)]
@@ -205,7 +205,7 @@ def give_shape(context, spec, names, *, preparation=None):
     have = set(PLV.objects(spec))
     if set(new) - have:
         try:
-            res = D.prepare(context, context.scene.ac9_cloth_sim.mesh_size, shapes_only=True, placed_only=True, preparation=preparation)
+            res = D.prepare(context, D.placed_h(context), shapes_only=True, placed_only=True, preparation=preparation)
         except ValueError:
             PB.cancel(preparation)
             return spec, []
@@ -324,7 +324,7 @@ def remake(context, spec, names, prepared_out=None, *, preparation=None):
     edited = sorted({obs[n][PLV.PROP] for n in hit if PLV.has_edits(obs[n])})
     from . import dress as D
     try:
-        res = D.prepare(context, context.scene.ac9_cloth_sim.mesh_size, shapes_only=True, placed_only=True, preparation=preparation)
+        res = D.prepare(context, D.placed_h(context), shapes_only=True, placed_only=True, preparation=preparation)
     except ValueError as exc:
         PB.cancel(preparation)
         return [tx("placed objects not made again ({0}): place the pieces again", exc)]
@@ -420,7 +420,7 @@ def show_start(context, spec, names=(), *, preparation=None):
     redo = {n for n in with_pairs(spec, names) if n in obs}
     edited = sorted({obs[n][PLV.PROP] for n in redo if PLV.has_edits(obs[n])})
     try:
-        res = D.prepare(context, context.scene.ac9_cloth_sim.mesh_size, shapes_only=True, placed_only=True, preparation=preparation)
+        res = D.prepare(context, D.placed_h(context), shapes_only=True, placed_only=True, preparation=preparation)
     except ValueError as exc:
         PB.cancel(preparation)
         return [tx("placed objects not made ({0}): place the pieces again", exc)]
@@ -706,7 +706,7 @@ def remake_missing(context, spec, names):
                 show_placed(context, placed_only=True, preparation=preparation,
                             report=lambda level, m: lines.append(m) if 'ERROR' in level else None)
                 return [tx("placed objects not made ({0}): place the pieces again", m) for m in lines]
-            res = D.prepare(context, context.scene.ac9_cloth_sim.mesh_size, shapes_only=True, placed_only=True,
+            res = D.prepare(context, D.placed_h(context), shapes_only=True, placed_only=True,
                             preparation=preparation)
             PLV.build(context, sp, res['pat'], res['tris'], res['X'], res['pairs'], only=set(names))
             D.sync_hidden(g, sp)
@@ -1848,7 +1848,7 @@ def show_placed(context, *, placed_only=True, report=None, preparation=None):
     from . import dress as D
     sync(context, preparation=preparation)
     try:
-        res = D.prepare(context, context.scene.ac9_cloth_sim.mesh_size, shapes_only=True,
+        res = D.prepare(context, D.placed_h(context), shapes_only=True,
                          placed_only=placed_only, preparation=preparation)
     except ValueError as exc:
         PB.cancel(preparation)
@@ -1963,7 +1963,7 @@ class AC9_OT_SimResetPlaced(bpy.types.Operator):
         # Rebuild only the selected pieces and existing pairs, even without a
         # dressed garment. Other pieces may retain conflicting legacy archives.
         try:
-            res = D.prepare(context, context.scene.ac9_cloth_sim.mesh_size, shapes_only=True, placed_only=True, preparation=preparation)
+            res = D.prepare(context, D.placed_h(context), shapes_only=True, placed_only=True, preparation=preparation)
         except ValueError as exc:
             PB.cancel(preparation)
             self.report({'ERROR'}, MSG.exception_message(exc))
@@ -1992,7 +1992,7 @@ def _align_pair_placement(context, old, spec, source, other, *, preparation=None
             if PLV.has_edits(ob):
                 raise ValueError(rpt('Relinking this placement would replace local shape edits; keep the edited piece as the reference'))
             from . import dress as D
-            res = D.prepare(context, context.scene.ac9_cloth_sim.mesh_size,
+            res = D.prepare(context, D.placed_h(context),
                             shapes_only=True, placed_only=True, preparation=preparation)
             PLV.remove([other], spec)
             PLV.build(context, spec, res['pat'], res['tris'], res['X'], [], only={other}, link=False)
@@ -2305,7 +2305,7 @@ class AC9_OT_SimMirrorPose(bpy.types.Operator):
             else:
                 from . import dress as D
                 try:
-                    res = D.prepare(context, context.scene.ac9_cloth_sim.mesh_size, shapes_only=True, placed_only=True, preparation=preparation)
+                    res = D.prepare(context, D.placed_h(context), shapes_only=True, placed_only=True, preparation=preparation)
                     PLV.build(context, sp, res['pat'], res['tris'], res['X'], res['pairs'])
                 except ValueError as exc:
                     r = [MSG.message("placed object not made again ({0}): place the piece again", exc)]

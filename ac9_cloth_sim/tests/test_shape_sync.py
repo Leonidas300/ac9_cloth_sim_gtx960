@@ -19,7 +19,7 @@ class ShapeSync(unittest.TestCase):
         for ob in list(bpy.data.objects):bpy.data.objects.remove(ob,do_unlink=True)
         for text in list(bpy.data.texts):bpy.data.texts.remove(text)
         ST.invalidate();DT.drop_pending(bpy.context)
-        p=bpy.context.scene.ac9_cloth_sim;p.follow_edits=False;p.mesh_size=10.;p.body=None
+        p=bpy.context.scene.ac9_cloth_sim;p.follow_edits=False;p.mesh_size=DR.PLACED_MM;p.body=None
         self.sp=S.new_spec('SyncContract');self.ids={}
         for n,x in [('P',0)]+([('Q',150)] if two else []):
             D.add_polygon(self.sp,[[x,0],[x+100,0],[x+100,80],[x,80]],name=n)
@@ -27,7 +27,7 @@ class ShapeSync(unittest.TestCase):
             self.sp['placement'][n]=dict(guide='flat',anchor=[0,0],flat=dict(o=[0,0,z],R=np.eye(3).tolist()))
         ST.new_text(bpy.context,self.sp['name']);ST.write(bpy.context,self.sp,keep=True)
         PAT.rebuild(bpy.context,*ST.get(bpy.context))
-        pat,_=PB.build(self.sp,10);tris,bad=DR.triangulate(pat);self.assertFalse(bad)
+        pat,_=PB.build(self.sp,DR.PLACED_MM);tris,bad=DR.triangulate(pat);self.assertFalse(bad)
         X=[np.c_[pat[f'V{i}'],np.full(len(pat[f'V{i}']),z)] for i in range(len(pat['names']))]
         for i,t in enumerate(tris):self.assertTrue((np.linalg.norm(np.cross(X[i][t[:,1]]-X[i][t[:,0]],X[i][t[:,2]]-X[i][t[:,0]]),axis=1)>1e-8).all())
         PV.build(bpy.context,self.sp,pat,tris,X,[])
@@ -80,7 +80,7 @@ class ShapeSync(unittest.TestCase):
                     for key in ('ac9_material_topology','ac9_material_topology_schema'):ob.data.pop(key,None)
                     before=PV.hand_shape(ob)[2].copy()
                     if kind=='edge':self.change('edge')
-                    else:bpy.context.scene.ac9_cloth_sim.mesh_size=7.
+                    else:bpy.context.scene.ac9_cloth_sim.mesh_size=15.
                     if trigger=='update':
                         with self.assertRaises(SS.SyncError):SS.refresh(bpy.context,ST.get(bpy.context)[0],['P'])
                     else:

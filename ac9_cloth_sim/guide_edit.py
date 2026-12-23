@@ -498,7 +498,7 @@ class AC9_OT_SimEditGuides(bpy.types.Operator):
                 # (Fable docs/reviews/REVIEW_fable_move_by_hand_unified_2026-10-22.md §1-e)
                 try:
                     with PB.operation(context) as preparation:
-                        res = D.prepare(context, context.scene.ac9_cloth_sim.mesh_size, shapes_only=True, placed_only=True, preparation=preparation)
+                        res = D.prepare(context, D.placed_h(context), shapes_only=True, placed_only=True, preparation=preparation)
                         g = D.garment(sp)
                         from . import placement
                         placement.replace_prepared(context, sp, res, reset=had,

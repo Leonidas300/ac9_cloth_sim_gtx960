@@ -118,7 +118,7 @@ def snapshot(context, spec, *, preparation=None):
     # Shapes not materialized yet remain pure guide input until commit.
     missing=[n for n,s in states.items() if s['solid'] and s['source']=='proxy']
     if missing:
-        res=D.prepare(context,context.scene.ac9_cloth_sim.mesh_size,shapes_only=True,placed_only=True, preparation=preparation)
+        res=D.prepare(context,D.placed_h(context),shapes_only=True,placed_only=True, preparation=preparation)
         for i,name in enumerate(map(str,res['pat']['names'])):
             if name in missing:
                 out[name]=dict(X=np.asarray(res['X'][i],float),T=np.asarray(res['tris'][i]),flat=np.asarray(res['pat'][f'V{i}']),owner='proxy',ob=None)
