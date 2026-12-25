@@ -239,6 +239,9 @@ _wb = {'key': None}
 
 def _draw_wire():
     context = bpy.context
+    from . import held_move
+    if held_move.held(context):
+        return
     props = getattr(context.scene, 'ac9_cloth_sim', None)
     if props is None or not props.show_garment_wire or context.region_data is None:
         return

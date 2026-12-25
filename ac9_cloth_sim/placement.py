@@ -1081,8 +1081,6 @@ class AC9_OT_SimPlace(bpy.types.Operator):
             self.report({'WARNING'}, MSG.message(TB.PATTERN_VIEW_NOTE))
             return {'CANCELLED'}
         sync(context)
-        from . import dress as DR
-        DR.standby_wake(context)          # a run usually follows a Place: the solver starts while the pieces move
         self.spec, self.outlines = store.get(context)
         self._source_owner = store.edit_owner(context)
         self._candidate_key, self._candidate = None, {}
@@ -1149,6 +1147,16 @@ class AC9_OT_SimPlace(bpy.types.Operator):
             # unrelated free-move gesture, said in one line
             self.report({'WARNING'}, MSG.message("Place: this placed piece cannot be moved here (is the body hidden?)"))
             return {'CANCELLED'}
+        self._follow = self._base = self._base_lines = None
+        if self.rel:
+            # placed pieces moved from where they are: their objects go with the mouse and nothing is made until the
+            # release. What a new placing drops (a pose, a fold: is_moved) would hide where they land, so those are
+            # outlined too, from the one shape made at the press
+            from . import held_move as HM
+            follow = HM.Follow(self.spec, list(self.rel))
+            if follow.objects:
+                self._follow = follow
+                self._outlined = any(PLV.is_moved(row[0]) for row in follow.objects)
         self.hit = self._hit(context, event.mouse_region_x, event.mouse_region_y)
         self.pressed = False
         self.mouse = (event.mouse_region_x, event.mouse_region_y)
@@ -1166,8 +1174,39 @@ class AC9_OT_SimPlace(bpy.types.Operator):
         self.live = True
         return r
 
+    def _follow_move(self, context):
+        """The held pieces at the hit, moved as they are (held_move.Follow)."""
+        if self.hit is None:
+            return
+        new = self._placements(self.hit)
+        if self._outlined and self._base is None:
+            self._update_candidate(context)
+            self._base, self._base_lines = new, dict(self._candidate.get('lines', {}))
+        if self._base_lines:
+            from . import held_move as HM
+            from .core import spec as S_
+            twin = {k: v for a, b in S_.placement_pairs(self.spec) for k, v in ((a, b), (b, a))}
+            out = {}
+            for n, L in self._base_lines.items():
+                lead = n if n in new else twin.get(n)
+                T = HM.rigid(self.guides, self._base[lead], new[lead]) if lead in new else None
+                if T is None:
+                    continue
+                if lead != n:
+                    T = HM.reflection(self.spec, n) @ T @ HM.reflection(self.spec, n)
+                out[n] = (L @ T[:3, :3].T + T[:3, 3] * MM).astype(np.float32)
+            self._candidate = dict(self._candidate, lines=out)
+        clicking = (not self.dragged or getattr(self, 'from_press', False)) and still_click(
+            context, self.press_xy, self.mouse)
+        if self.pressed and not clicking:
+            self._follow.begin()
+            self._follow.move(new)
+
     def _status(self, context):
-        self._update_candidate(context)
+        if getattr(self, '_follow', None) is not None:
+            self._follow_move(context)
+        else:
+            self._update_candidate(context)
         n = len(self.rel) if self.rel is not None else len(self.anchors)
         if self.hit is None:
             txt = (tx("Place {0} piece(s): move over a guide, a surface or the ground", n) if ground_allowed(context)
@@ -1219,7 +1258,12 @@ class AC9_OT_SimPlace(bpy.types.Operator):
                                    in_body=getattr(self, '_in_body', True))
         self._candidate_key = key
 
+    def cancel(self, context):
+        self._finish(context)             # ended by Blender (the window closed, a file opened)
+
     def _finish(self, context):
+        from . import held_move
+        held_move.let_go(self, context)
         bpy.types.SpaceView3D.draw_handler_remove(self._handle, 'WINDOW')
         context.area.header_text_set(None)
         context.area.tag_redraw()
@@ -1283,8 +1327,7 @@ class AC9_OT_SimPlace(bpy.types.Operator):
         if event.type == 'LEFTMOUSE' and event.value == 'RELEASE' and self.pressed:
             released = self._hit(context, event.mouse_region_x, event.mouse_region_y)
             if released is not None:
-                self.hit = released
-                self._update_candidate(context)
+                self.hit = released         # its shape is made below, once
         if event.type != 'LEFTMOUSE' or self.hit is None:
             return {'RUNNING_MODAL'}
         # press: the pieces go there; held, they follow the cursor round and along the guide (this took the separate
@@ -1307,6 +1350,8 @@ class AC9_OT_SimPlace(bpy.types.Operator):
                 if ob is not None:
                     TB.select_object(context, ob, face_index=self.touched[1])
                 return {'FINISHED'}
+            from . import held_move
+            held_move.let_go(self, context)
             new = self._placements(self.hit)
             # what placing again does not make: said in one line (b-1); a fold is made again below
             lost = shape_kinds(store.get(context)[0], list(new))
@@ -1316,6 +1361,8 @@ class AC9_OT_SimPlace(bpy.types.Operator):
             self._update_candidate(context)
             spec = self._candidate['spec']
             r = PC.commit(context, self._candidate)
+            from . import dress as DR
+            DR.standby_wake(context)      # a run usually follows a Place: the solver starts now, not during the drag
             r += [MSG.message("{0}: {1} dropped (placed again)", n, MSG.join(', ', k)) for n, k in sorted(lost.items())]
             overlay.invalidate()
             # placed: the pieces are let go and deselected (user 2026-12-12: still orange, they looked held and the

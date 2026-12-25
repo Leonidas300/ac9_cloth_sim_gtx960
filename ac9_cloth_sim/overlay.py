@@ -1915,6 +1915,9 @@ def _draw_view():
         return
     g = _build(context, spec, outlines)
     world_visible = VV.allows_world(context, spec)
+    from . import held_move
+    held = held_move.held(context)                  # what lies on the 3D cloth: made again when it is let go
+    cloth = world_visible and not held
     region = context.region
     vs = (region.width, region.height)
     gpu.state.blend_set('ALPHA')
@@ -1979,19 +1982,19 @@ def _draw_view():
         if b is not None:
             b.draw(sh)
     # the garment's result also carries the internal lines (drawn with the seams off too)
-    gs = garment_seams(context, spec) if world_visible else None
-    if g.get('fills') and seams:
+    gs = garment_seams(context, spec) if cloth else None
+    if g.get('fills') and seams and not held:
         _draw_fills(context, g, only_new=gs is not None)
         sh.bind()
-    if g['placed'] and gs is None and seams:              # once a result is shown the placed outlines only cover it
+    if g['placed'] and gs is None and seams and not held:              # once a result is shown the placed outlines only cover it
         sh.uniform_float('lineWidth', 2.5)
         _batch(g, 'placed', sh, g['placed'], g['pcol']).draw(sh)
-    elif g.get('pnew') and seams:
+    elif g.get('pnew') and seams and not held:
         # pieces placed that the dressed garment does not have (drawn after it, user 2026-10-21: a new rectangle
         # placed on the torso was drawn nowhere)
         sh.uniform_float('lineWidth', 2.5)
         _batch(g, 'pnew', sh, g['pnew'], g['pncol']).draw(sh)
-    p3, c3, ids3, k3 = seams3d(g, gs) if seams and world_visible else ((), (), (), None)
+    p3, c3, ids3, k3 = seams3d(g, gs) if seams and cloth else ((), (), (), None)
     if len(p3):
         # the 3D seams: hidden behind the body and the cloth, lifted towards the eye off the cloth they lie on
         gpu.state.depth_test_set('LESS_EQUAL')
@@ -2016,7 +2019,7 @@ def _draw_view():
             _batch3['actw'].draw(sh)
             sh.uniform_float('lineWidth', 3.0)
             _batch3['act'].draw(sh)
-    act = store.active_seam(context, spec) if seams and world_visible else None
+    act = store.active_seam(context, spec) if seams and cloth else None
     if act is not None:
         try:
             N3 = notches3d(context, spec, outlines, act, gs is not None)
@@ -2034,7 +2037,7 @@ def _draw_view():
                 bt.draw(psh)
             gpu.state.point_size_set(1.0)
             sh.bind()
-    if world_visible and shows(props, 'show_internal_3d'):
+    if cloth and shows(props, 'show_internal_3d'):
         try:
             A3 = ilines3d(context, spec, outlines, gs is not None)
         except Exception:
@@ -2052,7 +2055,7 @@ def _draw_view():
             sh.uniform_float('lineWidth', 2.0)
             _ilines3['batch'].draw(sh)
             gpu.state.depth_test_set('NONE')
-    if world_visible and master(props, 'WORLD'):
+    if cloth and master(props, 'WORLD'):
         try:
             Ls = ilines_picked3d(context, spec, outlines, gs is not None)
         except Exception:

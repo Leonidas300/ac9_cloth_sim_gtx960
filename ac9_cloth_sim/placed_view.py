@@ -85,6 +85,8 @@ def _selection_signature(context):
 @bpy.app.handlers.persistent
 def clear_control_hints(*_args):
     _clicked_control.clear()
+    from . import held_move
+    held_move.drop()                        # no drag is on at a press, a file load or an undo
 
 
 @bpy.app.handlers.persistent
@@ -2553,6 +2555,11 @@ def shown(context, spec, outlines, include_off=False):
     shows (a pair's mirrored piece: the Mirror modifier's half, its layout points the source's mirrored into its own
     outline), and a signature that changes when any of them moved or changed. Hidden objects are left out (a
     Reset of some pieces shows their placed objects only: the others' seams and tints are not drawn in the air)."""
+    from . import held_move
+    held = held_move.held(context)
+    last = _shown_last.get(bool(include_off))
+    if held and last is not None and last[0] == store_key():
+        return last[1]                      # the drawings on the cloth are off meanwhile: nothing to read again
     dg = context.evaluated_depsgraph_get()
     out, sig = {}, []
     for ob in {o.name: o for o in objects(spec).values()}.values():
@@ -2578,7 +2585,12 @@ def shown(context, spec, outlines, include_off=False):
                 c['Ft'] = mirror_flat(c['F'], outlines[n].B, outlines[tw].B, outlines[n].plane)
                 c['ftw_key'] = (c['tkey'], store_key())
             out[tw] = (c['Ft'], c['T'], c['W'][n_:2 * n_], (ob.name, c['tkey'], 'twin'), c['sig'])
-    return out, tuple(sorted(sig))
+    out = out, tuple(sorted(sig))
+    _shown_last[bool(include_off)] = (store_key(), out)
+    return out
+
+
+_shown_last = {}     # {include_off: (pattern, the last answer of shown)}, for while a piece is held
 
 
 def store_key():
@@ -2655,3 +2667,4 @@ def invalidate_shown():
     """Read the placed objects again at the next draw. The seam weights (_bary) stay: they check the layout they
     were made from."""
     _ev.clear()
+    _shown_last.clear()

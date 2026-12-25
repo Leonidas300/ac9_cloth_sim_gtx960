@@ -20,6 +20,7 @@ The version number is the one in `blender_manifest.toml`; each release is tagged
 - **Dragging a placed piece**: whether it starts in the body is checked when it is let go, not on every move of the mouse. An avatar with many vertices is read again only when the scene changes.
 - **While Simulate runs**: a new frame no longer makes the seam lines and the pieces' rims again from the pattern, and the screen is drawn only when there is something new to show.
 - **Moving pieces no longer waits for the simulation's mesh**: the adjusted shapes are made on a light mesh (12 mm, or the Particle Distance when that is larger), so placing and moving a piece takes the same time at every Particle Distance. Simulate still starts from the shape shown, on a mesh of the Particle Distance. A piece that already holds a finer shape of its own (sculpted, folded, or from Local Sim) keeps it.
+- **A placed piece goes with the mouse while it is held**: dragging one with 3D Placement now moves the piece itself, not only its outline, and nothing is calculated until you let go; it stays exactly where you held it. With the move and rotate gizmo (or G / R) the seam lines, rims and tints on the 3D cloth are left out during the drag and come back when you let go.
 - **Work ahead waits for a pause**: after an edit the light mesh is made first; the simulation's mesh and Fast Simulation Start begin once you stop editing for a moment.
 - **Dense avatars**: the first placement on an avatar with many vertices is faster.
 

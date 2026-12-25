@@ -1739,7 +1739,8 @@ def prewarm_later(context, delay=0.4):
 def _prewarm_tick():
     import time
     wait = _PREWARM_TIMER['due'] - time.monotonic()
-    if wait > 0.02 or _state.get('drag') is not None:
+    from . import held_move
+    if wait > 0.02 or _state.get('drag') is not None or held_move.held():
         return max(wait, 0.2)
     try:
         from . import dress as DR

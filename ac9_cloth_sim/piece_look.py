@@ -544,7 +544,8 @@ def _draw_view():
     vs = (region.width, region.height)
     gpu.state.blend_set('ALPHA')
     flat = _flat_data(context, spec, outlines)
-    d3 = _data3d(context, spec, outlines, rv3d)
+    from . import held_move
+    d3 = None if held_move.held(context) else _data3d(context, spec, outlines, rv3d)
     su = gpu.shader.from_builtin('SMOOTH_COLOR')
     sh = gpu.shader.from_builtin('POLYLINE_SMOOTH_COLOR')
     # the flat pattern: on the floor beside the avatar, drawn over the piece objects

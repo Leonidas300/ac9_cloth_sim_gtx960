@@ -233,6 +233,9 @@ def view_stretch(context):
 
 def _draw_view():
     context = bpy.context
+    from . import held_move
+    if held_move.held(context):
+        return
     props = getattr(context.scene, 'ac9_cloth_sim', None)
     from . import diagnosis
     from . import overlay
